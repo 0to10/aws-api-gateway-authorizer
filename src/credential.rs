@@ -53,6 +53,10 @@ impl Credential {
             .ok_or_else(|| unauthorized("the credential has too few parts"))?;
 
         let header: Vec<u8> = decode(header, "the header is not base64url")?;
+        // A derived struct would also accept an array, listing the values without their names.
+        if !header.trim_ascii_start().starts_with(b"{") {
+            return Err(unauthorized("the header is not an object"));
+        }
         // The parser's own error can quote the header, so it is dropped.
         let header: CredentialHeader = serde_json::from_slice(&header)
             .map_err(|_: serde_json::Error| unauthorized("the header is not valid"))?;
@@ -90,6 +94,12 @@ impl Credential {
         certificates: &str,
         signature: &str,
     ) -> Result<Self, AuthorizerError> {
+        // `_` separates the signed fields. In `alg`, which comes first and is free text, it would
+        // let one signature cover another path and expiry.
+        if header.alg.contains('_') {
+            return Err(unauthorized("the algorithm contains an underscore"));
+        }
+
         let mut parts = certificates
             .split('.')
             .map(|part: &str| decode(part, "a certificate is empty or not base64url"));
@@ -110,7 +120,7 @@ impl Credential {
 }
 
 /// An empty part decodes to nothing, which is refused like any other bad part.
-fn decode(part: &str, reason: &str) -> Result<Vec<u8>, AuthorizerError> {
+fn decode(part: &str, reason: &'static str) -> Result<Vec<u8>, AuthorizerError> {
     URL_SAFE_NO_PAD
         .decode(part)
         .ok()
@@ -126,7 +136,7 @@ fn query_time(value: Option<&str>) -> Result<u64, AuthorizerError> {
 }
 
 /// The reason is logged, so it is always fixed text and never part of the credential.
-fn unauthorized(reason: &str) -> AuthorizerError {
+fn unauthorized(reason: &'static str) -> AuthorizerError {
     AuthorizerError::Unauthorized(reason.to_owned())
 }
 
@@ -336,6 +346,73 @@ mod tests {
         for value in values {
             assert_unauthorized(from_header(&value), &value);
         }
+    }
+
+    #[test]
+    fn refuses_an_underscore_in_alg_from_the_header() {
+        let header: String = HEADER.replace("ES512", "ES_512");
+        let value: String = compact(&header, &["cert", "signature"]);
+
+        assert_unauthorized(from_header(&value), &value);
+    }
+
+    #[test]
+    fn refuses_an_underscore_in_alg_from_the_query() {
+        let mut parameters: Value = query();
+        parameters["X-Ten-Alg"] = json!("ES_256");
+
+        assert_unauthorized(from_query(parameters), "X-Ten-Alg");
+    }
+
+    #[test]
+    fn refuses_a_forged_credential_with_the_signed_text_of_another() {
+        let host: &str = "api.example.com";
+        let signed_path: &str = "/items/x_ID_0_0_9999999999_GET_https_api.example.com_/admin";
+        let forged_alg: &str = "ES512_ID_10_20_30_GET_https_api.example.com_/items/x";
+        let original: Credential = from_header(&compact(HEADER, &["cert", "signature"])).unwrap();
+        // Built by hand, because `from_event` must not produce it.
+        let forged: Credential = Credential {
+            header: CredentialHeader {
+                alg: forged_alg.to_owned(),
+                typ: "ID".to_owned(),
+                iat: 0,
+                nbf: 0,
+                exp: 9_999_999_999,
+            },
+            certificate: original.certificate.clone(),
+            intermediates: Vec::new(),
+            signature: original.signature.clone(),
+        };
+
+        assert_eq!(
+            original.signed_text("GET", host, signed_path),
+            forged.signed_text("GET", host, "/admin")
+        );
+
+        let header: String = json!({
+            "alg": forged_alg, "typ": "ID", "iat": 0, "nbf": 0, "exp": 9_999_999_999_u64
+        })
+        .to_string();
+        let value: String = compact(&header, &["cert", "signature"]);
+
+        assert_unauthorized(from_header(&value), &value);
+    }
+
+    #[test]
+    fn refuses_a_header_that_is_not_an_object() {
+        let value: String = compact(r#"["EC512","ID",10,20,30]"#, &["cert", "signature"]);
+
+        assert_unauthorized(from_header(&value), &value);
+    }
+
+    #[test]
+    fn keeps_a_malformed_header_out_of_the_reason() {
+        let header: String = HEADER.replace("30", r#""some-secret-text""#);
+        let error: AuthorizerError = from_header(&compact(&header, &["cert", "signature"]))
+            .err()
+            .unwrap();
+
+        assert!(!error.reason().contains("some-secret-text"));
     }
 
     #[test]
