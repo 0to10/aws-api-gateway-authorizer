@@ -53,6 +53,7 @@ name = "aws-api-gateway-authorizer"
 version = "0.1.0"
 dependencies = [
  "aws-config",
+ "base64 0.22.1",
  "lambda_runtime",
  "serde",
  "serde_json",
