@@ -50,7 +50,7 @@ Base64url is unpadded. Certificates are DER. The header is JSON:
 |---|---|---|
 | `alg` | string | Signed as sent. It may not contain `_`, and does not select the algorithm |
 | `typ` | string | `ID`, in any case |
-| `iat` | integer | When the credential was made, in seconds since the Unix epoch |
+| `iat` | integer | When the credential was made, in seconds since the Unix epoch; signed but not checked |
 | `nbf` | integer | Not valid before this time |
 | `exp` | integer | Not valid after this time |
 
@@ -66,7 +66,8 @@ The signed text is:
 - `https` is fixed.
 - `host` is the value of the `Host` header.
 - `path` is the `path` of the API Gateway event. It has no query string, and on the default
-  `execute-api` domain no stage name.
+  `execute-api` domain no stage name. The signed path for a custom domain with a base path has
+  not been verified; test it before relying on it.
 
 The signature is ECDSA with SHA-512, in ASN.1 DER. The key in the certificate, P-521 or P-256,
 decides the curve. Libraries that return the two numbers of a signature side by side, such as
@@ -83,10 +84,11 @@ base64url() {
 
 host="abc123def4.execute-api.eu-west-1.amazonaws.com"
 issued="$(date +%s)"
+not_before="$((issued - 60))" # allows for clocks that differ
 expires="$((issued + 300))"
 
-header="{\"alg\":\"ES512\",\"typ\":\"ID\",\"iat\":$issued,\"nbf\":$issued,\"exp\":$expires}"
-text="ES512_ID_${issued}_${issued}_${expires}_GET_https_${host}_/items/1"
+header="{\"alg\":\"ES512\",\"typ\":\"ID\",\"iat\":$issued,\"nbf\":$not_before,\"exp\":$expires}"
+text="ES512_ID_${issued}_${not_before}_${expires}_GET_https_${host}_/items/1"
 
 encoded_header="$(printf '%s' "$header" | base64url)"
 certificate="$(openssl x509 -in user.crt -outform DER | base64url)"
@@ -102,6 +104,9 @@ signature, encoded like the certificate.
 
 A request without an `Authorization` header can pass the credential in the query instead. A
 header that is present is final: a bad one never falls back to the query.
+
+A credential in a URL ends up in logs and browser history. Use the header where possible, and
+give a credential in the query a short `exp`.
 
 | Parameter | Becomes | When missing |
 |---|---|---|
@@ -145,7 +150,7 @@ resource "aws_ssm_parameter" "item" {
 }
 ```
 
-A route without a parameter is denied. The value is a JSON object, in which every field is
+On an operation that uses the authorizer, a route without a parameter is denied. The value is a JSON object, in which every field is
 optional:
 
 | Field | Type | Default | Description |
@@ -222,7 +227,7 @@ with `request_id=`. Credentials, signatures, certificates and whole events are n
 | The backend's | The request is allowed |
 | 401 | The credential is missing or not valid |
 | 403 | The request is denied: no route, a scope, a permission or no ownership |
-| 500 | The route or the ownership could not be read, the route definition is not valid, or a route needs an ownership check without a table |
+| 500 | The route or the ownership could not be read, the route definition is not valid, a route needs an ownership check without a table, or the function cannot start or may not be invoked |
 
 ### Caching
 
@@ -243,22 +248,30 @@ Set `authorizerResultTtlInSeconds` to `0`, and give the authorizer no identity s
 - There is no source for the scopes of a user yet: a route with another scope than
   `ROLE_AUTHENTICATED` denies everyone.
 - A path parameter that makes the object longer than DynamoDB's key limit gives a 500.
+- With the required TTL of `0`, every request with a valid credential looks up its route in
+  Parameter Store, whose throughput is limited per account and region. Above the limit, callers
+  get a 500, and other users of Parameter Store in the account are affected. Consider Parameter
+  Store's higher-throughput setting and throttling in API Gateway.
 
 ### Security
 
 The function trusts its CA certificates and route definitions. The following is up to the
 implementer.
 
+**Secure every operation.** Every operation in the OpenAPI document needs its own `security`
+entry. Without it, API Gateway never calls the authorizer and the operation is open to everyone.
+
 **Check the method in the backend.** A route definition covers every method of its path, so
 whoever may read may also change or delete, unless the backend checks that.
 
 **Check the spelling of route fields.** Unknown fields are ignored, so a misspelled one, such as
 `scope`, leaves the route open to every valid user. A route without requirements (`{}`) is open
-to every valid user. Limit who may write the parameters.
+to every valid user. Limit who may write the parameters, and who may write to the ownership
+table: whoever can do the latter grants access.
 
-**Separate placeholders.** When an `oid` has several placeholders, separate them with a
-character that cannot occur in path parameters. Otherwise different paths can name the same
-object.
+**Separate placeholders.** The values of path parameters come from the caller, so with several
+placeholders in an `oid`, different paths can name the same object. Use one placeholder per
+`oid`, or a separator that the backend does not allow in its identifiers.
 
 **Choose the CA with care.** Every client certificate it signs for is a user, named by its
 `UID`. A certificate without any extended key usage is accepted; one that is only for servers is
@@ -516,7 +529,9 @@ components:
   securitySchemes:
     authorizer:
       type: apiKey
-      name: Authorization
+      # The authorizer reads the header or the query itself. A real header name here would
+      # become the identity source in API Gateway.
+      name: Unused
       in: header
       x-amazon-apigateway-authtype: custom
       x-amazon-apigateway-authorizer:
@@ -562,6 +577,8 @@ The signed request format and the route format are the same. These change:
 | A DynamoDB failure crashes the function | Logged, and a 500 |
 | The names of the table, the index and the keys are fixed | They come from the `auth_ddb_*` module options |
 | The `auth_ddb_*` stage variables must be set | Stage variables are not used |
+| Any `alg` is accepted | An `alg` with an underscore gives a 401 |
+| An unusable certificate, or another block such as a key or CRL, in a certificate file is skipped | The function stops at startup |
 | A route with a `permission` but no `oid` is open to every valid user | It denies, unless the permission is `0` |
 
 Check these first:
@@ -573,6 +590,9 @@ Check these first:
    when your keys differ from the defaults. Without a table and index, a route that needs an
    ownership check gives a 500.
 4. **Stage variables.** The `auth_ddb_*` ones are no longer used; set the options instead.
+5. **The `alg` your clients send.** With an underscore it gives a 401.
+6. **Your certificate files.** An unusable certificate or another block, such as a key or CRL,
+   stops the function at startup.
 
 `JWKS_STRING`, `VALID_ISSUERS`, `ENV_NAME` and `OMIT_EXP_CHECK` are no longer needed, and are
 ignored when set.
