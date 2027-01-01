@@ -1,7 +1,9 @@
 locals {
   # Lambda unpacks a layer into /opt.
   certificates_directory = "/opt/certificates"
-  has_intermediates      = var.intermediate_certificates != ""
+
+  # Whether there are any is not secret, and keeps the environment readable in a plan.
+  has_intermediates = nonsensitive(trimspace(var.intermediate_certificates) != "")
 
   # An empty option counts as not set, and one that is not set stays out of the environment.
   ownership_settings = {
@@ -35,11 +37,11 @@ data "archive_file" "certificates" {
   }
 
   dynamic "source" {
-    for_each = local.has_intermediates ? [var.intermediate_certificates] : []
+    for_each = local.has_intermediates ? [1] : []
 
     content {
       filename = "certificates/intermediates.pem"
-      content  = source.value
+      content  = var.intermediate_certificates
     }
   }
 }

@@ -54,6 +54,7 @@ variable "tags" {
 variable "ca_certificates" {
   description = "CA certificates in PEM format."
   type        = string
+  sensitive   = true
   nullable    = false
 
   validation {
@@ -70,12 +71,18 @@ variable "ca_certificates" {
 variable "intermediate_certificates" {
   description = "Intermediate certificates in PEM format."
   type        = string
+  sensitive   = true
   default     = ""
   nullable    = false
 
   validation {
     condition     = !can(regex("PRIVATE KEY", var.intermediate_certificates))
     error_message = "intermediate_certificates must not contain a private key."
+  }
+
+  validation {
+    condition     = trimspace(var.intermediate_certificates) == "" || can(regex("-----BEGIN CERTIFICATE-----", var.intermediate_certificates))
+    error_message = "intermediate_certificates must be blank or contain a certificate in PEM format."
   }
 }
 

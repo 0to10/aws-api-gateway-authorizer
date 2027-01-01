@@ -200,13 +200,18 @@ run "passes_the_certificates_in_a_layer" {
   }
 
   assert {
-    condition     = join(",", [for file in data.archive_file.certificates.source : file.filename]) == "certificates/ca.pem"
+    condition     = nonsensitive(join(",", [for file in data.archive_file.certificates.source : file.filename]) == "certificates/ca.pem")
     error_message = "Without intermediates, the layer should hold only the CA certificates."
   }
 
   assert {
-    condition     = one(data.archive_file.certificates.source).content == var.ca_certificates
+    condition     = nonsensitive(one(data.archive_file.certificates.source).content == var.ca_certificates)
     error_message = "The file should hold the CA certificates."
+  }
+
+  assert {
+    condition     = aws_lambda_layer_version.certificates.filename == data.archive_file.certificates.output_path && endswith(aws_lambda_layer_version.certificates.filename, "/api-gateway-authorizer-certificates.zip")
+    error_message = "The layer should be made of the certificates archive, not the package."
   }
 
   assert {
@@ -236,12 +241,38 @@ run "passes_intermediates" {
   }
 
   assert {
-    condition = { for file in data.archive_file.certificates.source : file.filename => file.content } == {
+    condition = nonsensitive({ for file in data.archive_file.certificates.source : file.filename => file.content } == {
       "certificates/ca.pem"            = var.ca_certificates
       "certificates/intermediates.pem" = var.intermediate_certificates
-    }
+    })
     error_message = "The layer should hold the CA certificates and the intermediates."
   }
+}
+
+run "treats_blank_intermediates_as_not_set" {
+  variables {
+    intermediate_certificates = " \n\t\n"
+  }
+
+  assert {
+    condition     = aws_lambda_function.this.environment[0].variables["INTERMEDIATE_PATHS"] == ""
+    error_message = "Blank intermediates should not be passed."
+  }
+
+  assert {
+    condition     = nonsensitive(join(",", [for file in data.archive_file.certificates.source : file.filename]) == "certificates/ca.pem")
+    error_message = "Blank intermediates should not be in the layer."
+  }
+}
+
+run "rejects_intermediates_without_a_certificate" {
+  command = plan
+
+  variables {
+    intermediate_certificates = "example"
+  }
+
+  expect_failures = [var.intermediate_certificates]
 }
 
 run "has_no_ownership_settings_by_default" {
@@ -327,7 +358,7 @@ run "rejects_a_private_key" {
 
   variables {
     ca_certificates           = "-----BEGIN CERTIFICATE-----\nexample\n-----END CERTIFICATE-----\n-----BEGIN EC ${"PRIVATE"} KEY-----\n"
-    intermediate_certificates = "-----BEGIN ENCRYPTED ${"PRIVATE"} KEY-----\n"
+    intermediate_certificates = "-----BEGIN CERTIFICATE-----\nexample\n-----END CERTIFICATE-----\n-----BEGIN ENCRYPTED ${"PRIVATE"} KEY-----\n"
   }
 
   expect_failures = [var.ca_certificates, var.intermediate_certificates]
@@ -348,6 +379,16 @@ run "rejects_a_table_without_an_index" {
 
   variables {
     auth_ddb_table = "example-table"
+  }
+
+  expect_failures = [aws_lambda_function.this]
+}
+
+run "rejects_an_index_without_a_table" {
+  command = plan
+
+  variables {
+    auth_ddb_index = "example-index"
   }
 
   expect_failures = [aws_lambda_function.this]
