@@ -64,13 +64,14 @@ A request without an `Authorization` header can pass the credential in the query
 | Parameter | Becomes | When missing |
 |---|---|---|
 | `X-Ten-Alg` | `alg` | `UNKNOWN` |
+| None | `typ` | Always `ID` |
 | `X-Ten-Issued` | `iat` | `0` |
 | `X-Ten-NotBefore` | `nbf` | `0` |
-| `X-Ten-Expires` | `exp` | `0`, so expired |
+| `X-Ten-Expires` | `exp` | `0` |
 | `X-Ten-Certificate` | The certificate, optionally followed by `.` and intermediates | 401 |
 | `X-Ten-Signature` | The signature | 401 |
 
-`typ` is always `ID` here. A time that is not a whole number counts as `0`; a negative one gives a 401.
+A time that is not a whole number counts as `0`; a negative one gives a 401.
 
 #### Validation
 
