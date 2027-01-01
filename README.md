@@ -36,8 +36,8 @@ Base64url is unpadded. Certificates are DER. The header is JSON:
 
 | Field | Type | Description |
 |---|---|---|
-| `alg` | string | Signed as sent. It may not contain `_`, and does not select the algorithm |
-| `typ` | string | `ID`, in any case |
+| `alg` | string | Signed as sent. It may not contain `_` |
+| `typ` | string | `ID`, in any case; signed as sent |
 | `iat` | integer | When the credential was made, in seconds since the Unix epoch; signed but not checked |
 | `nbf` | integer | Not valid before this time |
 | `exp` | integer | Not valid after this time |
@@ -50,21 +50,14 @@ The signed text is:
 {alg}_{typ}_{iat}_{nbf}_{exp}_{METHOD}_https_{host}_{path}
 ```
 
-- `alg` and `typ` are written as they are in the header.
-- `https` is fixed.
-- `host` is the value of the `Host` header. It may not contain a `/`.
+- `host` is the value of the `Host` header.
 - `path` is the `path` of the API Gateway event. It has no query string, and on the default
   `execute-api` domain no stage name. For a custom domain with a base path, neither the signed
   path nor the [route name](#routes) of `/{proxy+}`, which depends on it, has been verified; test
   them before relying on them.
 
-The key in the certificate decides the algorithm; `alg` does not select one. These are supported:
-
-| Key | Signature |
-|---|---|
-| P-256 | ECDSA with SHA-512, in ASN.1 DER |
-| P-384 | ECDSA with SHA-512, in ASN.1 DER |
-| P-521 | ECDSA with SHA-512, in ASN.1 DER |
+The signature is ECDSA with SHA-512, in ASN.1 DER. The key in the certificate decides the curve;
+`alg` does not select an algorithm.
 
 #### Certificate
 
@@ -73,7 +66,7 @@ The client certificate must have:
 | Part | Requirement |
 |---|---|
 | Version | X.509 version 3 |
-| Subject | A `UID` that is not blank: the user ID. Of several, the first one counts |
+| Subject | A `UID` that is not blank: the user ID |
 | Key | P-256, P-384 or P-521 |
 | Validity | Valid at the time of the request |
 | Issuer | A configured CA, directly or through intermediates |
@@ -85,9 +78,6 @@ The client certificate must have:
 A request without an `Authorization` header can pass the credential in the query instead. A
 header that is present is final: a bad one never falls back to the query.
 
-A credential in a URL ends up in logs and browser history. Use the header where possible, and
-give a credential in the query a short `exp`.
-
 | Parameter | Becomes | When missing |
 |---|---|---|
 | `X-Ten-Alg` | `alg` | `UNKNOWN` |
@@ -97,8 +87,8 @@ give a credential in the query a short `exp`.
 | `X-Ten-Certificate` | The certificate, optionally followed by `.` and intermediates | 401 |
 | `X-Ten-Signature` | The signature | 401 |
 
-`typ` is always `ID` here, so the signed text holds `ID`. Without `X-Ten-Alg` it starts with
-`UNKNOWN`. A time that is not a whole number counts as `0`; a negative one gives a 401.
+`typ` is always `ID` here. A time that is not a whole number counts as `0`; a negative one gives a
+401.
 
 #### Validation
 
@@ -164,11 +154,9 @@ method, use an object. Here every valid user may read, and anything else needs `
 - The keys are `GET`, `HEAD`, `POST`, `PUT`, `PATCH`, `DELETE`, `OPTIONS` and `ANY`, in capitals.
   Any other or repeated key gives a 500, and so does a value that is not an array.
 - `ANY` stands for the methods listed here only. A request with another method is denied.
-- The entry of a method replaces that of `ANY`; they are not combined.
+- The entry of a method replaces that of `ANY`.
 - A method without an entry is denied when there is no `ANY`, so `{}` as `scopes` denies every
   method.
-
-Nobody has `ROLE_ADMIN` yet, so it denies everyone.
 
 #### Ownership
 
@@ -227,11 +215,6 @@ with `request_id=`. Credentials, signatures, certificates and whole events are n
 | 403 | The request is denied: no route, no scopes for the method, a scope, a permission or no ownership |
 | 500 | The route or the ownership could not be read, the route definition is not valid, a route needs an ownership check without a table, or the function cannot start or may not be invoked |
 
-### Permissions
-
-- `ssm:GetParameter` on `parameter/api-gateway/{api-id}/routes/*`
-- `dynamodb:Query` on the ownership index, for routes with an `oid`
-
 ### Environment variables
 
 The module sets these. An empty variable counts as not set.
@@ -261,9 +244,6 @@ rustup target add x86_64-unknown-linux-musl aarch64-unknown-linux-musl
 ./build.sh arm64
 ```
 
-The binaries are stored in `bin/x86_64/bootstrap` and `bin/arm64/bootstrap`. Only the one for
-the `architecture` in the [module options](#module-options) is needed.
-
 ### Test
 
 ```shell
@@ -274,12 +254,6 @@ cargo test
 
 This repository is also a Terraform module. It creates the Lambda, a layer with the
 certificates, its log group and a role that may only write to that log group.
-
-These are up to the implementer, all shown [below](#use-in-api-gateway):
-
-- the role needs the [permissions](#permissions);
-- API Gateway needs permission to invoke the function;
-- the authorizer itself, of type `request`, with a TTL of `0`.
 
 A release contains the binaries; in a clone, [build](#build) the binary first. The module zips it
 while planning, so run plan and apply in the same working directory. With a Git URL as `source`,
@@ -388,8 +362,6 @@ security:
   - authorizer: []
 ```
 
-What each route requires is set in [Parameter Store](#routes).
-
 ### Security
 
 The function trusts its CA certificates and route definitions. The following is up to the
@@ -400,9 +372,8 @@ implementer.
 **Secure every operation.** Every operation in the OpenAPI document needs its own `security`
 entry. Without it, API Gateway never calls the authorizer and the operation is open to everyone.
 
-**Check the method in the backend.** Scopes can differ per method, but `oid` and `permission`
-apply to all of them. An owner who may read may also change or delete, unless the scopes or the
-backend prevent that.
+**Ownership covers every method.** Scopes can differ per method, but `oid` and `permission` apply
+to all of them. An owner who may read may also change or delete, unless the scopes prevent that.
 
 **Limit who can change access.** A route without requirements (`{}`) is open to every valid user.
 Limit who may write the parameters, and who may write to the ownership table: whoever can do the
@@ -410,12 +381,10 @@ latter grants access.
 
 **Separate placeholders.** The values of path parameters come from the caller, so with several
 placeholders in an `oid`, different paths can name the same object. Use one placeholder per
-`oid`, or a separator that the backend does not allow in its identifiers. With one placeholder,
-the backend must check the path parameters that are left out.
+`oid`, or a separator that does not occur in the identifiers.
 
 **Choose the CA with care.** Every client certificate it signs for is a user, named by its
-`UID`. A certificate without any extended key usage is accepted; one that is only for servers is
-not. An expired CA certificate stays trusted until it is removed.
+`UID`. An expired CA certificate stays trusted until it is removed.
 
 **Only pass certificates.** Certificate files may hold only `CERTIFICATE` blocks: no keys or
 CRLs. Text around them is fine.
