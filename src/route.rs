@@ -107,7 +107,8 @@ pub struct MethodScopes {
 }
 
 impl MethodScopes {
-    /// The entry of the method replaces that of `ANY`; they are never combined.
+    /// The entry of the method replaces that of `ANY`; they are never combined. `ANY` stands for the
+    /// methods listed here, so `get` cannot get around the entry of `GET`.
     fn of(&self, method: &str) -> Option<&[String]> {
         let entry: &Option<Vec<String>> = match method {
             "GET" => &self.get,
@@ -117,7 +118,7 @@ impl MethodScopes {
             "PATCH" => &self.patch,
             "DELETE" => &self.delete,
             "OPTIONS" => &self.options,
-            _ => &None,
+            _ => return None,
         };
 
         entry.as_deref().or(self.any.as_deref())
@@ -289,10 +290,11 @@ mod tests {
             ("PATCH", &["E"]),
             ("DELETE", &["F"]),
             ("OPTIONS", &["G", "H"]),
-            ("get", &["I"]),
-            ("TRACE", &["I"]),
         ] {
             assert_eq!(route.scopes.of(method).unwrap(), expected, "{method}");
+        }
+        for method in ["get", "TRACE", "ANY", ""] {
+            assert_eq!(route.scopes.of(method), None, "{method}");
         }
     }
 
@@ -301,7 +303,7 @@ mod tests {
         assert_fails(&[
             "",
             "[]",
-            "[false,[],null,null]",
+            "[[],null,null]",
             "null",
             r#""text""#,
             "{} {}",

@@ -283,6 +283,15 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn denies_an_unknown_method_despite_any() {
+        let definition: &str = r#"{"scopes":{"GET":["ROLE_ADMIN"],"ANY":[]}}"#;
+
+        for method in ["get", "TRACE"] {
+            assert_decides(definition, method, deny(NO_ENTRY)).await;
+        }
+    }
+
+    #[tokio::test]
     async fn checks_ownership_for_every_method() {
         for (definition, method) in [
             (r#"{"scopes":{"GET":[]},"oid":"Item|{id}"}"#, "GET"),

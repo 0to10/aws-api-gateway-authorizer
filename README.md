@@ -164,7 +164,8 @@ is. An unknown or repeated option gives a 500. The checks, in this order:
 
 | Route | Result |
 |---|---|
-| `scopes` per method, without an entry for this method or `ANY` | Deny |
+| `scopes` per method, and this method has no entry, nor does `ANY` | Deny |
+| `scopes` per method, and this method is not one of those [listed](#scopes-per-method) | Deny |
 | A scope other than `ROLE_AUTHENTICATED` | Deny |
 | No `oid`, and `permission` absent or `0` | Allow |
 | No `oid`, and any other `permission` | Deny |
@@ -182,6 +183,7 @@ method, use an object. Here every valid user may read, and anything else needs `
 
 - The keys are `GET`, `HEAD`, `POST`, `PUT`, `PATCH`, `DELETE`, `OPTIONS` and `ANY`, in capitals.
   Any other or repeated key gives a 500, and so does a value that is not an array.
+- `ANY` stands for the methods listed here only. A request with another method is denied.
 - The entry of a method replaces that of `ANY`; they are not combined.
 - A method without an entry is denied when there is no `ANY`, so `{}` as `scopes` denies every
   method.
@@ -610,10 +612,12 @@ Check these first:
 1. **Routes with `auth_only`.** Change them while the earlier version still runs; it treats the
    new definition the same. `{"auth_only": true}` becomes `{}`. Remove an `oid`, `permission` or
    `scopes` next to it too: the earlier version skipped them, and now they would be checked. When
-   it is `false`, remove only `auth_only`.
+   `auth_only` is `false` or `null`, remove only that.
 2. **Routes with other options.** Any option other than `scopes`, `oid` and `permission` gives a
-   500. Remove it, or correct it when it is a misspelled one.
+   500. Removing it keeps today's access. Correcting a misspelled name, such as `scope`, changes
+   access, because the requirement then counts.
 3. **Routes that list a scope other than `ROLE_AUTHENTICATED`.** They deny everyone.
+   Removing the scope keeps today's access.
 4. **Routes with a `permission` but no `oid`.** They deny, unless the permission is `0`.
 5. **The `auth_ddb_*` options.** Set `auth_ddb_table` and `auth_ddb_index`, and the key options
    when your keys differ from the defaults. Without a table and index, a route that needs an
