@@ -83,6 +83,7 @@ openssl req -x509v1 -config <(printf '[req]\ndistinguished_name=dn\n[dn]\n') \
   -sha512 -out intermediate-v1.crt
 
 certificate user-p521 P-521 intermediate 36500 "$client_extensions" "$user"
+certificate user-p384 P-384 intermediate 36500 "$client_extensions" "$user"
 certificate user-p256 P-256 intermediate 36500 "$client_extensions" "$user"
 certificate other-user-p256 P-256 intermediate 36500 "$client_extensions" \
   '/CN=Other Example User/UID=other-example-user'
@@ -96,8 +97,8 @@ certificate user-empty-uid P-256 intermediate 36500 "$client_extensions" '/CN=Ex
 certificate user-blank-first-uid P-256 intermediate 36500 "$client_extensions" \
   '/CN=Example User/UID= /UID=example-user'
 
-for name in user-p521 user-p256 other-user-p256 user-is-ca user-expired user-server-only \
-  user-other-ca user-no-uid user-empty-uid user-blank-first-uid; do
+for name in user-p521 user-p384 user-p256 other-user-p256 user-is-ca user-expired \
+  user-server-only user-other-ca user-no-uid user-empty-uid user-blank-first-uid; do
   credential "$name" "$name"
 done
 

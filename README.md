@@ -69,9 +69,16 @@ The signed text is:
   `execute-api` domain no stage name. The signed path for a custom domain with a base path has
   not been verified; test it before relying on it.
 
-The signature is ECDSA with SHA-512, in ASN.1 DER. The key in the certificate, P-521 or P-256,
-decides the curve. Libraries that return the two numbers of a signature side by side, such as
-Web Crypto, need a conversion to DER.
+The key in the certificate decides the algorithm; `alg` does not select one. These are supported:
+
+| Key | Signature |
+|---|---|
+| P-256 | ECDSA with SHA-512, in ASN.1 DER |
+| P-384 | ECDSA with SHA-512, in ASN.1 DER |
+| P-521 | ECDSA with SHA-512, in ASN.1 DER |
+
+Libraries that return the two numbers of a signature side by side, such as Web Crypto, need a
+conversion to DER.
 
 #### Example
 
@@ -598,6 +605,7 @@ The signed request format is the same. These change:
 | `scopes` is an array | It can also be an [object per method](#scopes-per-method) |
 | `scopes` are ignored | Every scope listed is required; any other than `ROLE_AUTHENTICATED` denies |
 | The policy covers all methods of the path | The policy covers the method ARN of the request |
+| Signatures with a P-521 or P-256 key | P-384 as well |
 | Some bad credentials crash the function | Always a 401 |
 | An SSM failure or an unreadable route looks like an unknown route | Logged, and a 500 |
 | A DynamoDB failure crashes the function | Logged, and a 500 |

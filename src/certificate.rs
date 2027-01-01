@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use rustls_pki_types::{CertificateDer, SignatureVerificationAlgorithm, TrustAnchor, UnixTime};
-use webpki::aws_lc_rs::{ECDSA_P256_SHA512, ECDSA_P521_SHA512};
+use webpki::aws_lc_rs::{ECDSA_P256_SHA512, ECDSA_P384_SHA512, ECDSA_P521_SHA512};
 use webpki::{
     anchor_from_trusted_cert, EndEntityCert, KeyUsage, VerifiedPath, ALL_VERIFICATION_ALGS,
 };
@@ -14,8 +14,8 @@ use crate::error::AuthorizerError;
 use crate::user::User;
 
 /// The key in the certificate decides which one applies; `alg` in the credential does not.
-static SIGNATURE_ALGORITHMS: [&dyn SignatureVerificationAlgorithm; 2] =
-    [ECDSA_P521_SHA512, ECDSA_P256_SHA512];
+static SIGNATURE_ALGORITHMS: [&dyn SignatureVerificationAlgorithm; 3] =
+    [ECDSA_P521_SHA512, ECDSA_P384_SHA512, ECDSA_P256_SHA512];
 
 /// Decides whether a credential is valid, and whose it is.
 pub struct CertificateVerifier {
@@ -208,6 +208,7 @@ mod tests {
     const P521: &str = include_str!("../tests/fixtures/user-p521.txt");
     const P521_WITH_INTERMEDIATE: &str =
         include_str!("../tests/fixtures/user-p521-with-intermediate.txt");
+    const P384: &str = include_str!("../tests/fixtures/user-p384.txt");
     const P256: &str = include_str!("../tests/fixtures/user-p256.txt");
     const OTHER_USER_P256: &str = include_str!("../tests/fixtures/other-user-p256.txt");
     const USER_IS_CA: &str = include_str!("../tests/fixtures/user-is-ca.txt");
@@ -265,8 +266,8 @@ mod tests {
     }
 
     #[test]
-    fn accepts_p521_and_p256() {
-        for value in [P521, P256] {
+    fn accepts_p521_p384_and_p256() {
+        for value in [P521, P384, P256] {
             assert_example_user(verify(&credential(value)));
         }
     }
@@ -365,22 +366,26 @@ mod tests {
 
     #[test]
     fn rejects_a_changed_signature() {
-        let mut flipped: Credential = credential(P521);
-        *flipped.signature.last_mut().unwrap() ^= 1;
-        let mut empty: Credential = credential(P521);
-        empty.signature.clear();
+        for value in [P521, P384, P256] {
+            let mut flipped: Credential = credential(value);
+            *flipped.signature.last_mut().unwrap() ^= 1;
+            let mut empty: Credential = credential(value);
+            empty.signature.clear();
 
-        for changed in [flipped, empty] {
-            assert_unauthorized(verify(&changed), "the signature is not valid");
+            for changed in [flipped, empty] {
+                assert_unauthorized(verify(&changed), "the signature is not valid");
+            }
         }
     }
 
     #[test]
     fn rejects_a_signature_of_another_user() {
-        let mut mixed: Credential = credential(P521);
-        mixed.signature = credential(P256).signature;
+        for (certificate, signature) in [(P521, P256), (P384, P256), (P256, P384)] {
+            let mut mixed: Credential = credential(certificate);
+            mixed.signature = credential(signature).signature;
 
-        assert_unauthorized(verify(&mixed), "the signature is not valid");
+            assert_unauthorized(verify(&mixed), "the signature is not valid");
+        }
     }
 
     /// The same curve and text, so only the key differs.
