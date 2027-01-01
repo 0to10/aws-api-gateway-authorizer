@@ -49,21 +49,13 @@ The signed text is:
 - `host` is the value of the `Host` header.
 - `path` is the `path` of the API Gateway event. It has no query string, and on the default `execute-api` domain no stage name. For a custom domain with a base path, neither the signed path nor the [route name](#routes) of `/{proxy+}`, which depends on it, has been verified; test them before relying on them.
 
-The signature is ECDSA with SHA-512, in ASN.1 DER. The key in the certificate decides the curve; `alg` does not select an algorithm.
+The signature is ECDSA with SHA-512, in ASN.1 DER, made with a P-256, P-384 or P-521 key. The key in the certificate decides the curve; `alg` is not used for that.
 
 #### Certificate
 
-The client certificate must have:
-
-| Part | Requirement |
-|---|---|
-| Version | X.509 version 3 |
-| Subject | A `UID` that is not blank: the user ID |
-| Key | P-256, P-384 or P-521 |
-| Validity | Valid at the time of the request |
-| Issuer | A configured CA, directly or through intermediates |
-| Basic constraints | Not a CA |
-| Extended key usage | Client authentication, or no extended key usage at all |
+- The subject has a `UID`, which is the user ID.
+- It is issued by a configured CA, directly or through intermediates.
+- An extended key usage, if present, includes client authentication.
 
 #### Query parameters
 
@@ -84,7 +76,7 @@ A request without an `Authorization` header can pass the credential in the query
 
 All of these must hold, otherwise the answer is 401:
 
-1. The [certificate](#certificate) meets the requirements.
+1. The certificate is valid and meets the [requirements](#certificate).
 2. The signature is valid for the signed text.
 3. `nbf` is not in the future and `exp` is not in the past. Both bounds are inclusive.
 4. There is a `Host` without a `/`, and neither `Host` nor `Authorization` occurs in more than one casing.
