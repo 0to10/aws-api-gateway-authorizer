@@ -2,14 +2,11 @@
 
 A Lambda authorizer for API Gateway REST APIs.
 
-A client signs every request with the key of its certificate. The function verifies the signature
-and the certificate, looks up what the route requires in SSM Parameter Store, and allows or denies
-the request. Who owns which object is read from DynamoDB.
+A client signs every request with the key of its certificate. The function verifies the signature and the certificate, looks up what the route requires in SSM Parameter Store, and allows or denies the request. Who owns which object is read from DynamoDB.
 
 ### Quick start
 
-Add the module to your Terraform project, with the CA your client certificates are signed by.
-Replace `<version>`, which appears twice, with the version to use:
+Add the module to your Terraform project, with the CA your client certificates are signed by. Replace `<version>`, which appears twice, with the version to use:
 
 ```hcl
 module "authorizer" {
@@ -21,8 +18,7 @@ module "authorizer" {
 
 A release contains the binaries for both architectures; see [RELEASE.md](RELEASE.md).
 
-To use a clone of this repository instead, [build](#build) the binary and set `source` to the
-relative path to your clone, such as `../aws-api-gateway-authorizer`.
+To use a clone of this repository instead, [build](#build) the binary and set `source` to the relative path to your clone, such as `../aws-api-gateway-authorizer`.
 
 ### Request
 
@@ -51,13 +47,9 @@ The signed text is:
 ```
 
 - `host` is the value of the `Host` header.
-- `path` is the `path` of the API Gateway event. It has no query string, and on the default
-  `execute-api` domain no stage name. For a custom domain with a base path, neither the signed
-  path nor the [route name](#routes) of `/{proxy+}`, which depends on it, has been verified; test
-  them before relying on them.
+- `path` is the `path` of the API Gateway event. It has no query string, and on the default `execute-api` domain no stage name. For a custom domain with a base path, neither the signed path nor the [route name](#routes) of `/{proxy+}`, which depends on it, has been verified; test them before relying on them.
 
-The signature is ECDSA with SHA-512, in ASN.1 DER. The key in the certificate decides the curve;
-`alg` does not select an algorithm.
+The signature is ECDSA with SHA-512, in ASN.1 DER. The key in the certificate decides the curve; `alg` does not select an algorithm.
 
 #### Certificate
 
@@ -75,8 +67,7 @@ The client certificate must have:
 
 #### Query parameters
 
-A request without an `Authorization` header can pass the credential in the query instead. A
-header that is present is final: a bad one never falls back to the query.
+A request without an `Authorization` header can pass the credential in the query instead. A header that is present is final: a bad one never falls back to the query.
 
 | Parameter | Becomes | When missing |
 |---|---|---|
@@ -87,8 +78,7 @@ header that is present is final: a bad one never falls back to the query.
 | `X-Ten-Certificate` | The certificate, optionally followed by `.` and intermediates | 401 |
 | `X-Ten-Signature` | The signature | 401 |
 
-`typ` is always `ID` here. A time that is not a whole number counts as `0`; a negative one gives a
-401.
+`typ` is always `ID` here. A time that is not a whole number counts as `0`; a negative one gives a 401.
 
 #### Validation
 
@@ -97,20 +87,17 @@ All of these must hold, otherwise the answer is 401:
 1. The [certificate](#certificate) meets the requirements.
 2. The signature is valid for the signed text.
 3. `nbf` is not in the future and `exp` is not in the past. Both bounds are inclusive.
-4. There is a `Host` without a `/`, and neither `Host` nor `Authorization` occurs in more than one
-   casing.
+4. There is a `Host` without a `/`, and neither `Host` nor `Authorization` occurs in more than one casing.
 
 ### Routes
 
-A route is a parameter of type `String` in SSM Parameter Store, in the region and account of the
-API:
+A route is a parameter of type `String` in SSM Parameter Store, in the region and account of the API:
 
 ```
 /api-gateway/{api-id}/routes/{uuid}
 ```
 
-`uuid` is the version 5 UUID, in the URL namespace, of the resource template, such as
-`/items/{id}`. For the resource `/{proxy+}` it is that of the actual path. In Terraform:
+`uuid` is the version 5 UUID, in the URL namespace, of the resource template, such as `/items/{id}`. For the resource `/{proxy+}` it is that of the actual path. In Terraform:
 
 ```hcl
 resource "aws_ssm_parameter" "item" {
@@ -120,8 +107,7 @@ resource "aws_ssm_parameter" "item" {
 }
 ```
 
-On an operation that uses the authorizer, a route without a parameter is denied. The value is a
-JSON object, in which every option is optional:
+On an operation that uses the authorizer, a route without a parameter is denied. The value is a JSON object, in which every option is optional:
 
 | Option | Type | Default | Description |
 |---|---|---|---|
@@ -129,8 +115,7 @@ JSON object, in which every option is optional:
 | `oid` | string | none | Object the route is about; `{name}` is replaced by that path parameter |
 | `permission` | integer, 0 to 255 | `255` with an `oid` | Permission needed on the object; `0` is granted to every valid user |
 
-An option that is `null` counts as absent, and a placeholder without a path parameter stays as it
-is. An unknown or repeated option gives a 500. The checks, in this order:
+An option that is `null` counts as absent, and a placeholder without a path parameter stays as it is. An unknown or repeated option gives a 500. The checks, in this order:
 
 | Route | Result |
 |---|---|
@@ -144,25 +129,20 @@ is. An unknown or repeated option gives a 500. The checks, in this order:
 
 #### Scopes per method
 
-An empty array means the same as the default: every valid user. To require different scopes per
-method, use an object. Here every valid user may read, and anything else needs `ROLE_ADMIN`:
+An empty array means the same as the default: every valid user. To require different scopes per method, use an object. Here every valid user may read, and anything else needs `ROLE_ADMIN`:
 
 ```json
 { "scopes": { "GET": [], "ANY": ["ROLE_ADMIN"] } }
 ```
 
-- The keys are `GET`, `HEAD`, `POST`, `PUT`, `PATCH`, `DELETE`, `OPTIONS` and `ANY`, in capitals.
-  Any other or repeated key gives a 500, and so does a value that is not an array.
+- The keys are `GET`, `HEAD`, `POST`, `PUT`, `PATCH`, `DELETE`, `OPTIONS` and `ANY`, in capitals. Any other or repeated key gives a 500, and so does a value that is not an array.
 - `ANY` stands for the methods listed here only. A request with another method is denied.
 - The entry of a method replaces that of `ANY`.
-- A method without an entry is denied when there is no `ANY`, so `{}` as `scopes` denies every
-  method.
+- A method without an entry is denied when there is no `ANY`, so `{}` as `scopes` denies every method.
 
 #### Ownership
 
-A user owns an object if the index has an item with the filled-in `oid` as its hash key and
-`Account#{user id}` as its range key. An owner has every permission. The names of the table, the
-index and both keys are [module options](#module-options); both keys are strings.
+A user owns an object if the index has an item with the filled-in `oid` as its hash key and `Account#{user id}` as its range key. An owner has every permission. The names of the table, the index and both keys are [module options](#module-options); both keys are strings.
 
 ### Response
 
@@ -188,13 +168,11 @@ An IAM policy for the method ARN of the request, and nothing else:
 }
 ```
 
-`Effect` is `Deny` when the request is denied. The backend reads the user ID from
-`$context.authorizer.identityId` or `$context.authorizer.security_identity`.
+`Effect` is `Deny` when the request is denied. The backend reads the user ID from `$context.authorizer.identityId` or `$context.authorizer.security_identity`.
 
 ### Response (errors)
 
-A credential that is not valid fails with exactly `Unauthorized`, the only message for which
-API Gateway returns 401. Anything that failed ends with the ID of the Lambda request:
+A credential that is not valid fails with exactly `Unauthorized`, the only message for which API Gateway returns 401. Anything that failed ends with the ID of the Lambda request:
 
 ```json
 {
@@ -203,8 +181,7 @@ API Gateway returns 401. Anything that failed ends with the ID of the Lambda req
 }
 ```
 
-Every denial, rejected credential and failure is logged with the reason, in lines that start
-with `request_id=`. Credentials, signatures, certificates and whole events are never logged.
+Every denial, rejected credential and failure is logged with the reason, in lines that start with `request_id=`. Credentials, signatures, certificates and whole events are never logged.
 
 #### Response codes
 
@@ -228,8 +205,7 @@ The module sets these. An empty variable counts as not set.
 | `AUTH_DDB_HASH_KEY` | no | Key with the object, `objectIdentity` by default |
 | `AUTH_DDB_RANGE_KEY` | no | Key with the user, `securityIdentity` by default |
 
-A missing or unusable certificate file stops the function at startup, with a message that names
-the variable.
+A missing or unusable certificate file stops the function at startup, with a message that names the variable.
 
 ### Build
 
@@ -252,12 +228,9 @@ cargo test
 
 ### Terraform
 
-This repository is also a Terraform module. It creates the Lambda, a layer with the
-certificates, its log group and a role that may only write to that log group.
+This repository is also a Terraform module. It creates the Lambda, a layer with the certificates, its log group and a role that may only write to that log group.
 
-A release contains the binaries; in a clone, [build](#build) the binary first. The module zips it
-while planning, so run plan and apply in the same working directory. With a Git URL as `source`,
-set `binary_path`: the binary is not part of the repository.
+A release contains the binaries; in a clone, [build](#build) the binary first. The module zips it while planning, so run plan and apply in the same working directory. With a Git URL as `source`, set `binary_path`: the binary is not part of the repository.
 
 #### Module options
 
@@ -291,11 +264,9 @@ set `binary_path`: the binary is not part of the repository.
 
 #### Use in API Gateway
 
-The snippets use an existing REST API, `aws_api_gateway_rest_api.this`, and an existing table with
-ownerships. Replace the region, the account and the names.
+The snippets use an existing REST API, `aws_api_gateway_rest_api.this`, and an existing table with ownerships. Replace the region, the account and the names.
 
-The module, with the permissions it needs. Without routes that have an `oid`, leave out both
-`auth_ddb_*` options and the `dynamodb:Query` statement:
+The module, with the permissions it needs. Without routes that have an `oid`, leave out both `auth_ddb_*` options and the `dynamodb:Query` statement:
 
 ```hcl
 module "authorizer" {
@@ -336,8 +307,7 @@ resource "aws_lambda_permission" "api_gateway" {
 }
 ```
 
-The authorizer in the OpenAPI document of the API, where `authorizer_invoke_arn` is
-`module.authorizer.invoke_arn`, passed with `templatefile`:
+The authorizer in the OpenAPI document of the API, where `authorizer_invoke_arn` is `module.authorizer.invoke_arn`, passed with `templatefile`:
 
 ```yaml
 components:
@@ -364,40 +334,27 @@ security:
 
 ### Security
 
-The function trusts its CA certificates and route definitions. The following is up to the
-implementer.
+The function trusts its CA certificates and route definitions. The following is up to the implementer.
 
 **Turn off caching.** The TTL, `authorizerResultTtlInSeconds`, must be set to `0`.
 
-**Secure every operation.** Every operation in the OpenAPI document needs its own `security`
-entry. Without it, API Gateway never calls the authorizer and the operation is open to everyone.
+**Secure every operation.** Every operation in the OpenAPI document needs its own `security` entry. Without it, API Gateway never calls the authorizer and the operation is open to everyone.
 
-**Ownership covers every method.** Scopes can differ per method, but `oid` and `permission` apply
-to all of them. An owner who may read may also change or delete, unless the scopes prevent that.
+**Ownership covers every method.** Scopes can differ per method, but `oid` and `permission` apply to all of them. An owner who may read may also change or delete, unless the scopes prevent that.
 
-**Limit who can change access.** A route without requirements (`{}`) is open to every valid user.
-Limit who may write the parameters, and who may write to the ownership table: whoever can do the
-latter grants access.
+**Limit who can change access.** A route without requirements (`{}`) is open to every valid user. Limit who may write the parameters, and who may write to the ownership table: whoever can do the latter grants access.
 
-**Separate placeholders.** The values of path parameters come from the caller, so with several
-placeholders in an `oid`, different paths can name the same object. Use one placeholder per
-`oid`, or a separator that does not occur in the identifiers.
+**Separate placeholders.** The values of path parameters come from the caller, so with several placeholders in an `oid`, different paths can name the same object. Use one placeholder per `oid`, or a separator that does not occur in the identifiers.
 
-**Choose the CA with care.** Every client certificate it signs for is a user, named by its
-`UID`. An expired CA certificate stays trusted until it is removed.
+**Choose the CA with care.** Every client certificate it signs for is a user, named by its `UID`. An expired CA certificate stays trusted until it is removed.
 
-**Only pass certificates.** Certificate files may hold only `CERTIFICATE` blocks: no keys or
-CRLs. Text around them is fine.
+**Only pass certificates.** Certificate files may hold only `CERTIFICATE` blocks: no keys or CRLs. Text around them is fine.
 
 ### Known limitations
 
 - The stage, the query string, the body and the headers other than `Host` are not signed.
-- A credential for one stage works on every stage with the same host, and the stages of an API
-  share their routes.
-- A credential can be reused for the same method and path until `exp`, and there is no upper
-  limit on `exp`.
+- A credential for one stage works on every stage with the same host, and the stages of an API share their routes.
+- A credential can be reused for the same method and path until `exp`, and there is no upper limit on `exp`.
 - There is no revocation: a certificate works until it expires.
 - A path parameter that makes the object longer than DynamoDB's key limit gives a 500.
-- With the required TTL of `0`, every request with a valid credential looks up its route in
-  Parameter Store, whose throughput is limited per account and region. Above the limit, callers
-  get a 500, and other users of Parameter Store in the account are affected.
+- With the required TTL of `0`, every request with a valid credential looks up its route in Parameter Store, whose throughput is limited per account and region. Above the limit, callers get a 500, and other users of Parameter Store in the account are affected.
