@@ -1,11 +1,10 @@
 # AWS API Gateway authorizer
 
-A Lambda authorizer for API Gateway REST APIs. A client signs every request with the key of its
-certificate. The function verifies the signature and the certificate, looks up what the route
-requires in SSM Parameter Store, and allows or denies the request. Who owns which object is
-read from DynamoDB.
+A Lambda authorizer for API Gateway REST APIs.
 
-The authorizer's TTL **must be 0**; see [Security](#security).
+A client signs every request with the key of its certificate. The function verifies the signature
+and the certificate, looks up what the route requires in SSM Parameter Store, and allows or denies
+the request. Who owns which object is read from DynamoDB.
 
 ### Quick start
 
@@ -21,9 +20,6 @@ module "authorizer" {
 ```
 
 A release contains the binaries for both architectures; see [RELEASE.md](RELEASE.md).
-
-The function still needs permission to read your routes and ownerships, and API Gateway to
-invoke it; see [Use in API Gateway](#use-in-api-gateway).
 
 To use a clone of this repository instead, [build](#build) the binary and set `source` to the
 relative path to your clone, such as `../aws-api-gateway-authorizer`.
@@ -62,8 +58,6 @@ The signed text is:
   path nor the [route name](#routes) of `/{proxy+}`, which depends on it, has been verified; test
   them before relying on them.
 
-`Authorization` and `Host` may not occur in more than one casing, such as `Host` and `host`.
-
 The key in the certificate decides the algorithm; `alg` does not select one. These are supported:
 
 | Key | Signature |
@@ -85,9 +79,6 @@ The client certificate must have:
 | Issuer | A configured CA, directly or through intermediates |
 | Basic constraints | Not a CA |
 | Extended key usage | Client authentication, or no extended key usage at all |
-
-An intermediate that is not [configured](#module-options) goes between the certificate and the
-signature, encoded like the certificate.
 
 #### Query parameters
 
