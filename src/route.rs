@@ -1,19 +1,22 @@
 use std::collections::HashMap;
+use std::fmt::{Formatter, Result as FmtResult};
 use std::future::Future;
 
+use serde::de::value::{MapAccessDeserializer, SeqAccessDeserializer};
+use serde::de::{MapAccess, SeqAccess, Visitor};
 use serde::{Deserialize, Deserializer};
 use uuid::Uuid;
 
 use crate::error::AuthorizerError;
 use crate::event::Event;
 
-/// What a route requires, as stored. Unknown fields are ignored, so that others can use them.
+/// What a route requires, as stored. An unknown option is refused, because it can be a misspelled
+/// requirement.
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct RouteDefinition {
     #[serde(default, deserialize_with = "null_as_default")]
-    pub auth_only: bool,
-    #[serde(default, deserialize_with = "null_as_default")]
-    pub scopes: Vec<String>,
+    pub scopes: Scopes,
     pub oid: Option<String>,
     pub permission: Option<u8>,
 }
@@ -28,6 +31,96 @@ impl RouteDefinition {
         // The parser's own error can quote the definition, so it is dropped.
         serde_json::from_str(json)
             .map_err(|_: serde_json::Error| failed("the route definition is not valid"))
+    }
+}
+
+/// The scopes a user must have, all of them.
+#[derive(Debug)]
+pub enum Scopes {
+    EveryMethod(Vec<String>),
+    PerMethod(MethodScopes),
+}
+
+impl Scopes {
+    /// `None` when the route has no scopes for the method, which is not the same as needing none.
+    pub fn of(&self, method: &str) -> Option<&[String]> {
+        match self {
+            Self::EveryMethod(scopes) => Some(scopes),
+            Self::PerMethod(scopes) => scopes.of(method),
+        }
+    }
+}
+
+impl Default for Scopes {
+    fn default() -> Self {
+        Self::EveryMethod(Vec::new())
+    }
+}
+
+/// Written out, because a derived choice would also accept an array of arrays as the methods.
+impl<'de> Deserialize<'de> for Scopes {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct ScopesVisitor;
+
+        impl<'de> Visitor<'de> for ScopesVisitor {
+            type Value = Scopes;
+
+            fn expecting(&self, formatter: &mut Formatter) -> FmtResult {
+                formatter.write_str("an array of scopes, or an object with one per method")
+            }
+
+            fn visit_seq<A: SeqAccess<'de>>(self, scopes: A) -> Result<Scopes, A::Error> {
+                Vec::deserialize(SeqAccessDeserializer::new(scopes)).map(Scopes::EveryMethod)
+            }
+
+            fn visit_map<A: MapAccess<'de>>(self, methods: A) -> Result<Scopes, A::Error> {
+                MethodScopes::deserialize(MapAccessDeserializer::new(methods))
+                    .map(Scopes::PerMethod)
+            }
+        }
+
+        deserializer.deserialize_any(ScopesVisitor)
+    }
+}
+
+/// A struct rather than a map, which would accept unknown methods and let the last of two equal
+/// keys win.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "UPPERCASE")]
+pub struct MethodScopes {
+    #[serde(default, deserialize_with = "not_null")]
+    get: Option<Vec<String>>,
+    #[serde(default, deserialize_with = "not_null")]
+    head: Option<Vec<String>>,
+    #[serde(default, deserialize_with = "not_null")]
+    post: Option<Vec<String>>,
+    #[serde(default, deserialize_with = "not_null")]
+    put: Option<Vec<String>>,
+    #[serde(default, deserialize_with = "not_null")]
+    patch: Option<Vec<String>>,
+    #[serde(default, deserialize_with = "not_null")]
+    delete: Option<Vec<String>>,
+    #[serde(default, deserialize_with = "not_null")]
+    options: Option<Vec<String>>,
+    #[serde(default, deserialize_with = "not_null")]
+    any: Option<Vec<String>>,
+}
+
+impl MethodScopes {
+    /// The entry of the method replaces that of `ANY`; they are never combined.
+    fn of(&self, method: &str) -> Option<&[String]> {
+        let entry: &Option<Vec<String>> = match method {
+            "GET" => &self.get,
+            "HEAD" => &self.head,
+            "POST" => &self.post,
+            "PUT" => &self.put,
+            "PATCH" => &self.patch,
+            "DELETE" => &self.delete,
+            "OPTIONS" => &self.options,
+            _ => &None,
+        };
+
+        entry.as_deref().or(self.any.as_deref())
     }
 }
 
@@ -85,11 +178,16 @@ pub fn fill_placeholders(template: &str, values: &HashMap<String, String>) -> St
     filled
 }
 
-/// A field that is `null` counts as absent.
+/// An option that is `null` counts as absent.
 fn null_as_default<'de, D: Deserializer<'de>, T: Default + Deserialize<'de>>(
     deserializer: D,
 ) -> Result<T, D::Error> {
     Option::deserialize(deserializer).map(Option::unwrap_or_default)
+}
+
+/// A method that is `null` is refused: as an absent one, it would fall back to `ANY`.
+fn not_null<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<Vec<String>>, D::Error> {
+    Vec::deserialize(deserializer).map(Some)
 }
 
 fn failed(reason: &'static str) -> AuthorizerError {
@@ -129,51 +227,8 @@ mod tests {
         parameter_name(&event(resource, path)).unwrap()
     }
 
-    #[test]
-    fn parses_a_full_definition() {
-        let route: RouteDefinition = RouteDefinition::parse(
-            r#" {"auth_only":true,"scopes":["ROLE_AUTHENTICATED","OTHER"],
-                "oid":"Item|{id}","permission":255}"#,
-        )
-        .unwrap();
-
-        assert!(route.auth_only);
-        assert_eq!(route.scopes, ["ROLE_AUTHENTICATED", "OTHER"]);
-        assert_eq!(route.oid.as_deref(), Some("Item|{id}"));
-        assert_eq!(route.permission, Some(255));
-    }
-
-    #[test]
-    fn treats_absent_null_and_unknown_fields_as_absent() {
-        for json in [
-            "{}",
-            r#"{"auth_only":null,"scopes":null,"oid":null,"permission":null}"#,
-            r#"{"unknown":{"auth_only":true}}"#,
-        ] {
-            let route: RouteDefinition = RouteDefinition::parse(json).unwrap();
-
-            assert!(!route.auth_only, "{json}");
-            assert!(route.scopes.is_empty(), "{json}");
-            assert_eq!(route.oid, None, "{json}");
-            assert_eq!(route.permission, None, "{json}");
-        }
-    }
-
-    #[test]
-    fn fails_on_an_invalid_definition() {
-        for json in [
-            "",
-            "[]",
-            "[false,[],null,null]",
-            "null",
-            r#""text""#,
-            "{} {}",
-            r#"{"permission":256}"#,
-            r#"{"permission":-1}"#,
-            r#"{"auth_only":"true"}"#,
-            r#"{"scopes":"ROLE_AUTHENTICATED"}"#,
-            r#"{"oid":1}"#,
-        ] {
+    fn assert_fails(definitions: &[&str]) {
+        for json in definitions {
             let result: Result<RouteDefinition, AuthorizerError> = RouteDefinition::parse(json);
 
             assert!(
@@ -184,10 +239,134 @@ mod tests {
     }
 
     #[test]
+    fn parses_a_full_definition() {
+        let route: RouteDefinition = RouteDefinition::parse(
+            r#" {"scopes":["ROLE_AUTHENTICATED","OTHER"],
+                "oid":"Item|{id}","permission":255}"#,
+        )
+        .unwrap();
+
+        assert_eq!(
+            route.scopes.of("GET").unwrap(),
+            ["ROLE_AUTHENTICATED", "OTHER"]
+        );
+        assert_eq!(route.oid.as_deref(), Some("Item|{id}"));
+        assert_eq!(route.permission, Some(255));
+    }
+
+    #[test]
+    fn treats_absent_and_null_options_as_absent() {
+        for json in ["{}", r#"{"scopes":null,"oid":null,"permission":null}"#] {
+            let route: RouteDefinition = RouteDefinition::parse(json).unwrap();
+
+            assert_eq!(route.oid, None, "{json}");
+            assert_eq!(route.permission, None, "{json}");
+        }
+    }
+
+    #[test]
+    fn treats_absent_null_and_empty_scopes_as_the_default() {
+        for json in ["{}", r#"{"scopes":null}"#, r#"{"scopes":[]}"#] {
+            let route: RouteDefinition = RouteDefinition::parse(json).unwrap();
+
+            assert_eq!(route.scopes.of("GET"), Some([].as_slice()), "{json}");
+        }
+    }
+
+    #[test]
+    fn reads_scopes_per_method() {
+        let route: RouteDefinition = RouteDefinition::parse(
+            r#"{"scopes":{"GET":["A"],"HEAD":["B"],"POST":["C"],"PUT":["D"],"PATCH":["E"],
+                "DELETE":["F"],"OPTIONS":["G","H"],"ANY":["I"]}}"#,
+        )
+        .unwrap();
+
+        for (method, expected) in [
+            ("GET", ["A"].as_slice()),
+            ("HEAD", &["B"]),
+            ("POST", &["C"]),
+            ("PUT", &["D"]),
+            ("PATCH", &["E"]),
+            ("DELETE", &["F"]),
+            ("OPTIONS", &["G", "H"]),
+            ("get", &["I"]),
+            ("TRACE", &["I"]),
+        ] {
+            assert_eq!(route.scopes.of(method).unwrap(), expected, "{method}");
+        }
+    }
+
+    #[test]
+    fn fails_on_an_invalid_definition() {
+        assert_fails(&[
+            "",
+            "[]",
+            "[false,[],null,null]",
+            "null",
+            r#""text""#,
+            "{} {}",
+            r#"{"permission":256}"#,
+            r#"{"permission":-1}"#,
+            r#"{"scopes":"ROLE_AUTHENTICATED"}"#,
+            r#"{"scopes":false}"#,
+            r#"{"scopes":[null]}"#,
+            r#"{"scopes":[["ROLE_ADMIN"]]}"#,
+            r#"{"scopes":[[],[],[],[],[],[],[],[]]}"#,
+            r#"{"oid":1}"#,
+        ]);
+    }
+
+    #[test]
+    fn fails_on_an_unknown_option() {
+        assert_fails(&[
+            r#"{"auth_only":true}"#,
+            r#"{"auth_only":null}"#,
+            r#"{"scope":["ROLE_ADMIN"]}"#,
+            r#"{"Oid":"Item|{id}"}"#,
+            r#"{"path":"/items/{id}"}"#,
+        ]);
+    }
+
+    #[test]
+    fn fails_on_an_unknown_method() {
+        assert_fails(&[
+            r#"{"scopes":{"get":["ROLE_ADMIN"]}}"#,
+            r#"{"scopes":{"GET":[],"TRACE":[]}}"#,
+            r#"{"scopes":{"":[]}}"#,
+            r#"{"scopes":{"any":[]}}"#,
+        ]);
+    }
+
+    #[test]
+    fn fails_on_a_repeated_key() {
+        assert_fails(&[
+            r#"{"scopes":["ROLE_ADMIN"],"scopes":[]}"#,
+            r#"{"scopes":["ROLE_ADMIN"],"scopes":null}"#,
+            r#"{"oid":"Item|{id}","oid":null}"#,
+            r#"{"scopes":{"GET":["ROLE_ADMIN"],"GET":[]}}"#,
+            r#"{"scopes":{"ANY":["ROLE_ADMIN"],"ANY":[]}}"#,
+        ]);
+    }
+
+    #[test]
+    fn fails_on_a_method_without_an_array() {
+        assert_fails(&[
+            r#"{"scopes":{"GET":null}}"#,
+            r#"{"scopes":{"GET":null,"ANY":[]}}"#,
+            r#"{"scopes":{"ANY":null}}"#,
+            r#"{"scopes":{"GET":"ROLE_ADMIN"}}"#,
+            r#"{"scopes":{"GET":{}}}"#,
+            r#"{"scopes":{"GET":[null]}}"#,
+        ]);
+    }
+
+    #[test]
     fn keeps_the_value_out_of_the_reason() {
         for json in [
             r#"{"permission":"some-secret-text"}"#,
             r#"["some-secret-text"]"#,
+            r#"{"some-secret-text":1}"#,
+            r#"{"scopes":{"some-secret-text":[]}}"#,
         ] {
             let error: AuthorizerError = RouteDefinition::parse(json).unwrap_err();
 

@@ -18,7 +18,7 @@ pub enum Decision {
 }
 
 /// An unknown route is denied, but a route without requirements is open to every valid user.
-/// Every scope of a route is required.
+/// Every scope for the method is required.
 pub async fn decide<R: RouteStore, O: OwnershipStore>(
     routes: &R,
     ownerships: &O,
@@ -30,12 +30,12 @@ pub async fn decide<R: RouteStore, O: OwnershipStore>(
         return Ok(deny(format!("there is no route {name}")));
     };
 
-    if route.auth_only {
-        return Ok(Decision::Allow);
-    }
+    let Some(scopes): Option<&[String]> = route.scopes.of(&event.request_context.http_method)
+    else {
+        return Ok(deny("the route has no scopes for the method"));
+    };
 
-    if !route
-        .scopes
+    if !scopes
         .iter()
         .all(|scope: &String| -> bool { scope == AUTHENTICATED_SCOPE })
     {
@@ -79,6 +79,9 @@ mod tests {
                         006055a4-552d-5951-86ee-d78044f10eec";
     const PRINCIPAL: &str = "Account#example-user";
 
+    const NOT_GRANTED: &str = "a scope of the route is not granted";
+    const NO_ENTRY: &str = "the route has no scopes for the method";
+
     /// Holds the definition of one route, or fails.
     struct Routes {
         definition: Option<&'static str>,
@@ -121,29 +124,42 @@ mod tests {
         }
     }
 
-    fn event() -> Event {
+    /// The method ARN stays that of a `GET`, because the method is not read from it.
+    fn event(method: &str) -> Event {
         serde_json::from_value(json!({
             "methodArn": "arn:aws:execute-api:eu-west-1:000000000000:abc123/live/GET/items/1",
             "resource": "/items/{id}",
             "path": "/items/1",
             "pathParameters": {"id": "1"},
             "requestContext": {
-                "accountId": "000000000000", "apiId": "abc123", "httpMethod": "GET"
+                "accountId": "000000000000", "apiId": "abc123", "httpMethod": method
             }
         }))
         .unwrap()
     }
 
-    async fn run(routes: &Routes, ownerships: &Ownerships) -> Result<Decision, AuthorizerError> {
+    async fn run(
+        routes: &Routes,
+        ownerships: &Ownerships,
+        method: &str,
+    ) -> Result<Decision, AuthorizerError> {
         let user: User = User {
             id: "example-user".to_owned(),
         };
 
-        decide(routes, ownerships, &event(), &user).await
+        decide(routes, ownerships, &event(method), &user).await
     }
 
-    /// The decision for a route, and what the ownership store was asked for it.
+    /// The decision for a `GET` of a route, and what the ownership store was asked for it.
     async fn decided(
+        definition: Option<&'static str>,
+        owned: Option<&'static str>,
+    ) -> (Decision, Vec<(String, String)>) {
+        decided_for("GET", definition, owned).await
+    }
+
+    async fn decided_for(
+        method: &str,
         definition: Option<&'static str>,
         owned: Option<&'static str>,
     ) -> (Decision, Vec<(String, String)>) {
@@ -155,9 +171,15 @@ mod tests {
             owned,
             ..Ownerships::default()
         };
-        let decision: Decision = run(&routes, &ownerships).await.unwrap();
+        let decision: Decision = run(&routes, &ownerships, method).await.unwrap();
 
         (decision, ownerships.asked.into_inner().unwrap())
+    }
+
+    async fn assert_decides(definition: &'static str, method: &str, expected: Decision) {
+        let (decision, _): (Decision, _) = decided_for(method, Some(definition), None).await;
+
+        assert_eq!(decision, expected, "{method} {definition}");
     }
 
     fn asked(object: &str) -> Vec<(String, String)> {
@@ -191,15 +213,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn allows_auth_only() {
-        let definition: &str = r#"{"auth_only":true,"scopes":["OTHER"],"oid":"Item|{id}"}"#;
-        let (decision, asked): (Decision, _) = decided(Some(definition), None).await;
-
-        assert_eq!(decision, Decision::Allow);
-        assert!(asked.is_empty());
-    }
-
-    #[tokio::test]
     async fn allows_a_route_without_requirements() {
         assert_allows("{}", None).await;
     }
@@ -214,7 +227,7 @@ mod tests {
         for definition in [
             r#"{"scopes":["OTHER"],"oid":"Item|{id}"}"#,
             r#"{"scopes":["ROLE_AUTHENTICATED","OTHER"],"oid":"Item|{id}"}"#,
-            r#"{"scopes":["OTHER","ROLE_AUTHENTICATED"],"auth_only":false}"#,
+            r#"{"scopes":["OTHER","ROLE_AUTHENTICATED"]}"#,
             r#"{"scopes":["OTHER"],"permission":0}"#,
         ] {
             assert_denies(definition, Some("Item|1")).await;
@@ -230,6 +243,52 @@ mod tests {
             r#"{"scopes":[""]}"#,
         ] {
             assert_denies(definition, None).await;
+        }
+    }
+
+    #[tokio::test]
+    async fn uses_the_scopes_of_the_method() {
+        let definition: &str = r#"{"scopes":{"GET":[],"DELETE":["ROLE_ADMIN"]}}"#;
+
+        assert_decides(definition, "GET", Decision::Allow).await;
+        assert_decides(definition, "DELETE", deny(NOT_GRANTED)).await;
+    }
+
+    #[tokio::test]
+    async fn falls_back_to_any() {
+        let definition: &str = r#"{"scopes":{"GET":[],"ANY":["ROLE_ADMIN"]}}"#;
+
+        assert_decides(definition, "GET", Decision::Allow).await;
+        assert_decides(definition, "POST", deny(NOT_GRANTED)).await;
+    }
+
+    #[tokio::test]
+    async fn replaces_any_with_the_entry_of_the_method() {
+        let definition: &str = r#"{"scopes":{"GET":["ROLE_ADMIN"],"ANY":[]}}"#;
+
+        assert_decides(definition, "GET", deny(NOT_GRANTED)).await;
+        assert_decides(definition, "POST", Decision::Allow).await;
+    }
+
+    #[tokio::test]
+    async fn denies_a_method_without_an_entry() {
+        for (definition, method) in [
+            (r#"{"scopes":{"GET":[]}}"#, "DELETE"),
+            (r#"{"scopes":{"GET":[]}}"#, "get"),
+            (r#"{"scopes":{}}"#, "DELETE"),
+            (r#"{"scopes":{}}"#, "GET"),
+        ] {
+            assert_decides(definition, method, deny(NO_ENTRY)).await;
+        }
+    }
+
+    #[tokio::test]
+    async fn checks_ownership_for_every_method() {
+        for (definition, method) in [
+            (r#"{"scopes":{"GET":[]},"oid":"Item|{id}"}"#, "GET"),
+            (r#"{"scopes":{"ANY":[]},"oid":"Item|{id}"}"#, "POST"),
+        ] {
+            assert_decides(definition, method, deny("the user does not own the object")).await;
         }
     }
 
@@ -314,7 +373,7 @@ mod tests {
                 ..Ownerships::default()
             };
 
-            let result: Result<Decision, AuthorizerError> = run(&routes, &ownerships).await;
+            let result: Result<Decision, AuthorizerError> = run(&routes, &ownerships, "GET").await;
 
             assert!(
                 matches!(result, Err(AuthorizerError::Failed(_))),

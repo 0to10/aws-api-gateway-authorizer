@@ -150,27 +150,43 @@ resource "aws_ssm_parameter" "item" {
 }
 ```
 
-On an operation that uses the authorizer, a route without a parameter is denied. The value is a JSON object, in which every field is
-optional:
+On an operation that uses the authorizer, a route without a parameter is denied. The value is a
+JSON object, in which every option is optional:
 
-| Field | Type | Default | Description |
+| Option | Type | Default | Description |
 |---|---|---|---|
-| `auth_only` | boolean | `false` | Any valid user may use the route; nothing else is checked |
-| `scopes` | array of strings | `[]` | Scopes the user must all have; only `ROLE_AUTHENTICATED` is granted, to every valid user |
+| `scopes` | array of strings, or an object per method | `["ROLE_AUTHENTICATED"]` | Scopes the user must all have; only `ROLE_AUTHENTICATED` is granted, to every valid user |
 | `oid` | string | none | Object the route is about; `{name}` is replaced by that path parameter |
 | `permission` | integer, 0 to 255 | `255` with an `oid` | Permission needed on the object; `0` is granted to every valid user |
 
-A field that is `null` counts as absent, and a placeholder without a path parameter stays as it
-is. The checks, in this order:
+An option that is `null` counts as absent, and a placeholder without a path parameter stays as it
+is. An unknown or repeated option gives a 500. The checks, in this order:
 
 | Route | Result |
 |---|---|
-| `auth_only` is `true` | Allow |
+| `scopes` per method, without an entry for this method or `ANY` | Deny |
 | A scope other than `ROLE_AUTHENTICATED` | Deny |
 | No `oid`, and `permission` absent or `0` | Allow |
 | No `oid`, and any other `permission` | Deny |
 | `oid`, and `permission` is `0` | Allow |
 | `oid`, and any other or no `permission` | Allow for an owner of the object, otherwise deny |
+
+#### Scopes per method
+
+An empty array means the same as the default: every valid user. To require different scopes per
+method, use an object. Here every valid user may read, and anything else needs `ROLE_ADMIN`:
+
+```json
+{ "scopes": { "GET": [], "ANY": ["ROLE_ADMIN"] } }
+```
+
+- The keys are `GET`, `HEAD`, `POST`, `PUT`, `PATCH`, `DELETE`, `OPTIONS` and `ANY`, in capitals.
+  Any other or repeated key gives a 500, and so does a value that is not an array.
+- The entry of a method replaces that of `ANY`; they are not combined.
+- A method without an entry is denied when there is no `ANY`, so `{}` as `scopes` denies every
+  method.
+
+Nobody has `ROLE_ADMIN` yet; see [To be implemented](#to-be-implemented).
 
 #### Ownership
 
@@ -226,7 +242,7 @@ with `request_id=`. Credentials, signatures, certificates and whole events are n
 |---|---|
 | The backend's | The request is allowed |
 | 401 | The credential is missing or not valid |
-| 403 | The request is denied: no route, a scope, a permission or no ownership |
+| 403 | The request is denied: no route, no scopes for the method, a scope, a permission or no ownership |
 | 500 | The route or the ownership could not be read, the route definition is not valid, a route needs an ownership check without a table, or the function cannot start or may not be invoked |
 
 ### Caching
@@ -245,13 +261,18 @@ Set `authorizerResultTtlInSeconds` to `0`, and give the authorizer no identity s
 - A credential can be reused for the same method and path until `exp`, and there is no upper
   limit on `exp`.
 - There is no revocation: a certificate works until it expires.
-- There is no source for the scopes of a user yet: a route with another scope than
-  `ROLE_AUTHENTICATED` denies everyone.
 - A path parameter that makes the object longer than DynamoDB's key limit gives a 500.
 - With the required TTL of `0`, every request with a valid credential looks up its route in
   Parameter Store, whose throughput is limited per account and region. Above the limit, callers
   get a 500, and other users of Parameter Store in the account are affected. Consider Parameter
   Store's higher-throughput setting and throttling in API Gateway.
+
+### To be implemented
+
+- **Ownership per method.** `oid` applies to every method, so "everyone may read, only the owner
+  may change" is not possible yet.
+- **A source for the scopes of a user.** Until there is one, any scope other than
+  `ROLE_AUTHENTICATED`, such as `ROLE_ADMIN`, denies everyone.
 
 ### Security
 
@@ -261,13 +282,13 @@ implementer.
 **Secure every operation.** Every operation in the OpenAPI document needs its own `security`
 entry. Without it, API Gateway never calls the authorizer and the operation is open to everyone.
 
-**Check the method in the backend.** A route definition covers every method of its path, so
-whoever may read may also change or delete, unless the backend checks that.
+**Check the method in the backend.** Scopes can differ per method, but `oid` and `permission`
+apply to all of them. An owner who may read may also change or delete, unless the scopes or the
+backend prevent that.
 
-**Check the spelling of route fields.** Unknown fields are ignored, so a misspelled one, such as
-`scope`, leaves the route open to every valid user. A route without requirements (`{}`) is open
-to every valid user. Limit who may write the parameters, and who may write to the ownership
-table: whoever can do the latter grants access.
+**Limit who can change access.** A route without requirements (`{}`) is open to every valid user.
+Limit who may write the parameters, and who may write to the ownership table: whoever can do the
+latter grants access.
 
 **Separate placeholders.** The values of path parameters come from the caller, so with several
 placeholders in an `oid`, different paths can name the same object. Use one placeholder per
@@ -566,10 +587,13 @@ paths:
 
 ### Switching
 
-The signed request format and the route format are the same. These change:
+The signed request format is the same. These change:
 
 | Earlier version | Now |
 |---|---|
+| `auth_only` opens a route to every valid user | Dropped; a route that still has it gives a 500 |
+| Unknown options in a route are ignored | They give a 500 |
+| `scopes` is an array | It can also be an [object per method](#scopes-per-method) |
 | `scopes` are ignored | Every scope listed is required; any other than `ROLE_AUTHENTICATED` denies |
 | The policy covers all methods of the path | The policy covers the method ARN of the request |
 | Some bad credentials crash the function | Always a 401 |
@@ -583,16 +607,24 @@ The signed request format and the route format are the same. These change:
 
 Check these first:
 
-1. **Routes that list a scope other than `ROLE_AUTHENTICATED`.** They deny everyone, unless
-   `auth_only` is `true`.
-2. **Routes with a `permission` but no `oid`.** They deny, unless the permission is `0`.
-3. **The `auth_ddb_*` options.** Set `auth_ddb_table` and `auth_ddb_index`, and the key options
+1. **Routes with `auth_only`.** Change them while the earlier version still runs; it treats the
+   new definition the same. `{"auth_only": true}` becomes `{}`. Remove an `oid`, `permission` or
+   `scopes` next to it too: the earlier version skipped them, and now they would be checked. When
+   it is `false`, remove only `auth_only`.
+2. **Routes with other options.** Any option other than `scopes`, `oid` and `permission` gives a
+   500. Remove it, or correct it when it is a misspelled one.
+3. **Routes that list a scope other than `ROLE_AUTHENTICATED`.** They deny everyone.
+4. **Routes with a `permission` but no `oid`.** They deny, unless the permission is `0`.
+5. **The `auth_ddb_*` options.** Set `auth_ddb_table` and `auth_ddb_index`, and the key options
    when your keys differ from the defaults. Without a table and index, a route that needs an
    ownership check gives a 500.
-4. **Stage variables.** The `auth_ddb_*` ones are no longer used; set the options instead.
-5. **The `alg` your clients send.** With an underscore it gives a 401.
-6. **Your certificate files.** An unusable certificate or another block, such as a key or CRL,
+6. **Stage variables.** The `auth_ddb_*` ones are no longer used; set the options instead.
+7. **The `alg` your clients send.** With an underscore it gives a 401.
+8. **Your certificate files.** An unusable certificate or another block, such as a key or CRL,
    stops the function at startup.
+
+Use `scopes` per method only after switching: the earlier version cannot read such a route, and
+denies it.
 
 `JWKS_STRING`, `VALID_ISSUERS`, `ENV_NAME` and `OMIT_EXP_CHECK` are no longer needed, and are
 ignored when set.
