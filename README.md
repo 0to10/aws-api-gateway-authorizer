@@ -46,8 +46,7 @@ The signed text is:
 {alg}_{typ}_{iat}_{nbf}_{exp}_{METHOD}_https_{host}_{path}
 ```
 
-- `host` is the value of the `Host` header.
-- `path` is the `path` of the API Gateway event. It has no query string, and on the default `execute-api` domain no stage name. For a custom domain with a base path, neither the signed path nor the [route name](#routes) of `/{proxy+}`, which depends on it, has been verified; test them before relying on them.
+`path` is the `path` of the API Gateway event. It has no query string, and on the default `execute-api` domain no stage name. For a custom domain with a base path, neither the signed path nor the [route name](#routes) of `/{proxy+}`, which depends on it, has been verified; test them before relying on them.
 
 The signature is ECDSA with SHA-512, in ASN.1 DER, made with a P-256, P-384 or P-521 key. The key in the certificate decides the curve; `alg` is not used for that.
 
@@ -59,7 +58,7 @@ The signature is ECDSA with SHA-512, in ASN.1 DER, made with a P-256, P-384 or P
 
 #### Query parameters
 
-A request without an `Authorization` header can pass the credential in the query instead. A header that is present is final: a bad one never falls back to the query.
+A request without an `Authorization` header can pass the credential in the query instead. A header that is present is final.
 
 | Parameter | Becomes | When missing |
 |---|---|---|
@@ -78,7 +77,7 @@ A time that is not a whole number counts as `0`; a negative one gives a 401.
 All of these must hold, otherwise the answer is 401:
 
 1. The certificate is valid and meets the [requirements](#certificate).
-2. The signature is valid for the signed text.
+2. The signature is valid.
 3. `nbf` is not in the future and `exp` is not in the past. Both bounds are inclusive.
 4. There is a `Host` without a `/`, and neither `Host` nor `Authorization` occurs in more than one casing.
 
@@ -131,7 +130,7 @@ An empty array means the same as the default: every valid user. To require diffe
 - The keys are `GET`, `HEAD`, `POST`, `PUT`, `PATCH`, `DELETE`, `OPTIONS` and `ANY`, in capitals. Any other or repeated key gives a 500, and so does a value that is not an array.
 - `ANY` stands for the methods listed here only. A request with another method is denied.
 - The entry of a method replaces that of `ANY`.
-- A method without an entry is denied when there is no `ANY`, so `{}` as `scopes` denies every method.
+- A method without an entry is denied when there is no `ANY`.
 
 #### Ownership
 
@@ -139,7 +138,7 @@ A user owns an object if the index has an item with the filled-in `oid` as its h
 
 ### Response
 
-An IAM policy for the method ARN of the request, and nothing else:
+An IAM policy for the method ARN of the request:
 
 ```json
 {
@@ -161,7 +160,7 @@ An IAM policy for the method ARN of the request, and nothing else:
 }
 ```
 
-`Effect` is `Deny` when the request is denied. The backend reads the user ID from `$context.authorizer.identityId` or `$context.authorizer.security_identity`.
+The backend reads the user ID from `$context.authorizer.identityId` or `$context.authorizer.security_identity`.
 
 ### Response (errors)
 
@@ -180,7 +179,6 @@ Every denial, rejected credential and failure is logged with the reason, in line
 
 | Code | Reason |
 |---|---|
-| The backend's | The request is allowed |
 | 401 | The credential is missing or not valid |
 | 403 | The request is denied: no route, no scopes for the method, a scope, a permission or no ownership |
 | 500 | The route or the ownership could not be read, the route definition is not valid, a route needs an ownership check without a table, or the function cannot start or may not be invoked |
@@ -213,15 +211,9 @@ rustup target add x86_64-unknown-linux-musl aarch64-unknown-linux-musl
 ./build.sh arm64
 ```
 
-### Test
-
-```shell
-cargo test
-```
-
 ### Terraform
 
-This repository is also a Terraform module. It creates the Lambda, a layer with the certificates, its log group and a role that may only write to that log group.
+The module creates the Lambda, a layer with the certificates, its log group and a role that may only write to that log group.
 
 A release contains the binaries; in a clone, [build](#build) the binary first. The module zips it while planning, so run plan and apply in the same working directory. With a Git URL as `source`, set `binary_path`: the binary is not part of the repository.
 
@@ -239,7 +231,7 @@ A release contains the binaries; in a clone, [build](#build) the binary first. T
 | `function_name` | string | `"api-gateway-authorizer"` | Name of the function, its role and its log group; the layer is named after it |
 | `architecture` | string | `"x86_64"` | `x86_64` or `arm64`; a binary set with `binary_path` must be built for it |
 | `publish` | bool | `false` | Publishes a version on every change and points the alias `live` at it |
-| `memory_size` | number | `256` | Memory in MB; Lambda assigns CPU in proportion to it |
+| `memory_size` | number | `256` | Memory in MB |
 | `timeout` | number | `10` | Time in seconds the function may run |
 | `log_retention_days` | number | `30` | Number of days the logs are kept |
 | `tags` | map(string) | `{}` | Tags for every resource that supports them |
@@ -257,7 +249,7 @@ A release contains the binaries; in a clone, [build](#build) the binary first. T
 
 #### Use in API Gateway
 
-The snippets use an existing REST API, `aws_api_gateway_rest_api.this`, and an existing table with ownerships. Replace the region, the account and the names.
+The snippets use an existing REST API, `aws_api_gateway_rest_api.this`, and an existing table with ownerships.
 
 The module, with the permissions it needs. Without routes that have an `oid`, leave out both `auth_ddb_*` options and the `dynamodb:Query` statement:
 
@@ -335,13 +327,13 @@ The function trusts its CA certificates and route definitions. The following is 
 - **Limit who can change access.** A route without requirements (`{}`) is open to every valid user. Limit who may write the parameters, and who may write to the ownership table: whoever can do the latter grants access.
 - **Separate placeholders.** The values of path parameters come from the caller, so with several placeholders in an `oid`, different paths can name the same object. Use one placeholder per `oid`, or a separator that does not occur in the identifiers.
 - **Choose the CA with care.** Every client certificate it signs for is a user, named by its `UID`. An expired CA certificate stays trusted until it is removed.
-- **Only pass certificates.** Certificate files may hold only `CERTIFICATE` blocks: no keys or CRLs. Text around them is fine.
+- **Only pass certificates.** Certificate files may hold only `CERTIFICATE` blocks: no keys or CRLs.
 
 ### Known limitations
 
 - The stage, the query string, the body and the headers other than `Host` are not signed.
 - A credential for one stage works on every stage with the same host, and the stages of an API share their routes.
 - A credential can be reused for the same method and path until `exp`, and there is no upper limit on `exp`.
-- There is no revocation: a certificate works until it expires.
+- There is no revocation.
 - A path parameter that makes the object longer than DynamoDB's key limit gives a 500.
 - With the required TTL of `0`, every request with a valid credential looks up its route in Parameter Store, whose throughput is limited per account and region. Above the limit, callers get a 500, and other users of Parameter Store in the account are affected.
