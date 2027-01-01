@@ -139,6 +139,8 @@ All of these must hold, otherwise the answer is 401:
 2. The signature is valid for the signed text.
 3. `nbf` is not in the future and `exp` is not in the past. Both bounds are inclusive.
 4. The certificate's subject has a `UID`. This is the user ID; the first one counts.
+5. There is a `Host` without a `/`, and neither `Host` nor `Authorization` occurs in more than one
+   casing.
 
 ### Routes
 
