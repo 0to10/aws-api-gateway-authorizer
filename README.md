@@ -334,21 +334,15 @@ security:
 
 ### Security
 
-The function trusts its CA certificates and route definitions. The following is up to the implementer.
+The function trusts its CA certificates and route definitions. The following is up to the implementer:
 
-**Turn off caching.** The TTL, `authorizerResultTtlInSeconds`, must be set to `0`.
-
-**Secure every operation.** Every operation in the OpenAPI document needs its own `security` entry. Without it, API Gateway never calls the authorizer and the operation is open to everyone.
-
-**Ownership covers every method.** Scopes can differ per method, but `oid` and `permission` apply to all of them. An owner who may read may also change or delete, unless the scopes prevent that.
-
-**Limit who can change access.** A route without requirements (`{}`) is open to every valid user. Limit who may write the parameters, and who may write to the ownership table: whoever can do the latter grants access.
-
-**Separate placeholders.** The values of path parameters come from the caller, so with several placeholders in an `oid`, different paths can name the same object. Use one placeholder per `oid`, or a separator that does not occur in the identifiers.
-
-**Choose the CA with care.** Every client certificate it signs for is a user, named by its `UID`. An expired CA certificate stays trusted until it is removed.
-
-**Only pass certificates.** Certificate files may hold only `CERTIFICATE` blocks: no keys or CRLs. Text around them is fine.
+- **Turn off caching.** The TTL, `authorizerResultTtlInSeconds`, must be set to `0`.
+- **Secure every operation.** Every operation in the OpenAPI document needs its own `security` entry. Without it, API Gateway never calls the authorizer and the operation is open to everyone.
+- **Ownership covers every method.** Scopes can differ per method, but `oid` and `permission` apply to all of them. An owner who may read may also change or delete, unless the scopes prevent that.
+- **Limit who can change access.** A route without requirements (`{}`) is open to every valid user. Limit who may write the parameters, and who may write to the ownership table: whoever can do the latter grants access.
+- **Separate placeholders.** The values of path parameters come from the caller, so with several placeholders in an `oid`, different paths can name the same object. Use one placeholder per `oid`, or a separator that does not occur in the identifiers.
+- **Choose the CA with care.** Every client certificate it signs for is a user, named by its `UID`. An expired CA certificate stays trusted until it is removed.
+- **Only pass certificates.** Certificate files may hold only `CERTIFICATE` blocks: no keys or CRLs. Text around them is fine.
 
 ### Known limitations
 
