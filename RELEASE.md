@@ -12,11 +12,12 @@ build.
 
 ### Use
 
-Add the module to your Terraform project, with the location of this release as `source`:
+Add the module to your Terraform project. Replace `<version>`, which appears twice, with the
+version of this release:
 
 ```hcl
 module "authorizer" {
-  source = "s3::https://s3.eu-west-1.amazonaws.com/example-releases/aws-api-gateway-authorizer/1.2.3/aws-api-gateway-authorizer-1.2.3.zip"
+  source = "https://cdn.0to10.nl/downloads/aws-api-gateway-authorizer/<version>/aws-api-gateway-authorizer-<version>.zip"
 
   ca_certificates = file("${path.module}/ca.pem")
   auth_ddb_table  = "ownerships"
@@ -26,9 +27,7 @@ module "authorizer" {
 }
 ```
 
-Then run `terraform init`, which downloads and unpacks the release. With `s3::`, it needs AWS
-credentials with `s3:GetObject` on the file. Leave `s3::` out when the file is readable without
-credentials.
+Then run `terraform init`, which downloads and unpacks the release.
 
 Only `ca_certificates` is required. The module selects the binary for `architecture`, which is
 `x86_64` by default. All options are described in `variables.tf`, and all outputs in
