@@ -1,8 +1,6 @@
 # AWS API Gateway authorizer
 
-A Terraform module for a Lambda authorizer for API Gateway REST APIs, which verifies requests
-signed with a client certificate. This release contains everything it needs; there is nothing to
-build.
+A Terraform module for a Lambda authorizer for API Gateway REST APIs, which verifies requests signed with a client certificate. There is nothing to build.
 
 | File | Contents |
 |---|---|
@@ -12,8 +10,7 @@ build.
 
 ### Use
 
-Add the module to your Terraform project. Replace `<version>`, which appears twice, with the
-version of this release:
+Add the module to your Terraform project. Replace `<version>`, which appears twice, with the version of this release:
 
 ```hcl
 module "authorizer" {
@@ -27,11 +24,7 @@ module "authorizer" {
 }
 ```
 
-Then run `terraform init`, which downloads and unpacks the release.
-
-Only `ca_certificates` is required. The module selects the binary for `architecture`, which is
-`x86_64` by default. All options are described in `variables.tf`, and all outputs in
-`outputs.tf`.
+Only `ca_certificates` is required. The module selects the binary for `architecture`, which is `x86_64` by default. All options are described in `variables.tf`, and all outputs in `outputs.tf`.
 
 The module zips the binary while planning, so run plan and apply in the same working directory.
 
@@ -62,8 +55,7 @@ resource "aws_iam_role_policy" "authorization" {
 }
 ```
 
-And allow API Gateway to invoke the function. The `qualifier` is required when `publish` is
-`true`, and has no effect otherwise:
+And allow API Gateway to invoke the function. The `qualifier` is required when `publish` is `true`, and has no effect otherwise:
 
 ```hcl
 resource "aws_lambda_permission" "api_gateway" {
@@ -75,12 +67,10 @@ resource "aws_lambda_permission" "api_gateway" {
 }
 ```
 
-Use `module.authorizer.invoke_arn` as the `authorizerUri` of an authorizer of type `request`,
-with a TTL of `0` and without an identity source. The request, the routes and the definition of
-the authorizer in OpenAPI are described in the README of the repository.
+Use `module.authorizer.invoke_arn` as the `authorizerUri` of an authorizer of type `request`, with a TTL of `0` and without an identity source. The request, the routes and the definition of the authorizer in OpenAPI are described in the [README of the repository](https://github.com/0to10/aws-api-gateway-authorizer#readme).
 
-Before you use it, read Security in that README: it lists what you have to secure yourself.
+Before you use it, read [Security](https://github.com/0to10/aws-api-gateway-authorizer#security) in that README: it lists what you have to secure yourself.
 
 ### Upgrade
 
-Change the version in the `source` URL, where it appears twice, and run `terraform init` again.
+Change the version in the `source` URL in both places, and run `terraform init` again.
