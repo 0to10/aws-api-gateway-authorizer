@@ -80,32 +80,19 @@ The key in the certificate decides the algorithm; `alg` does not select one. The
 | P-384 | ECDSA with SHA-512, in ASN.1 DER |
 | P-521 | ECDSA with SHA-512, in ASN.1 DER |
 
-Libraries that return the two numbers of a signature side by side, such as Web Crypto, need a
-conversion to DER.
+#### Certificate
 
-#### Example
+The client certificate must have:
 
-For `GET /items/1`, with the key in `user.key` and the certificate in `user.crt`:
-
-```bash
-base64url() {
-  openssl base64 -A | tr '+/' '-_' | tr -d '='
-}
-
-host="abc123def4.execute-api.eu-west-1.amazonaws.com"
-issued="$(date +%s)"
-not_before="$((issued - 60))" # allows for clocks that differ
-expires="$((issued + 300))"
-
-header="{\"alg\":\"ES512\",\"typ\":\"ID\",\"iat\":$issued,\"nbf\":$not_before,\"exp\":$expires}"
-text="ES512_ID_${issued}_${not_before}_${expires}_GET_https_${host}_/items/1"
-
-encoded_header="$(printf '%s' "$header" | base64url)"
-certificate="$(openssl x509 -in user.crt -outform DER | base64url)"
-signature="$(printf '%s' "$text" | openssl dgst -sha512 -sign user.key | base64url)"
-
-curl -H "Authorization: $encoded_header.$certificate.$signature" "https://$host/live/items/1"
-```
+| Part | Requirement |
+|---|---|
+| Version | X.509 version 3 |
+| Subject | A `UID` that is not blank: the user ID. Of several, the first one counts |
+| Key | P-256, P-384 or P-521 |
+| Validity | Valid at the time of the request |
+| Issuer | A configured CA, directly or through intermediates |
+| Basic constraints | Not a CA |
+| Extended key usage | Client authentication, or no extended key usage at all |
 
 An intermediate that is not [configured](#module-options) goes between the certificate and the
 signature, encoded like the certificate.
@@ -134,12 +121,10 @@ give a credential in the query a short `exp`.
 
 All of these must hold, otherwise the answer is 401:
 
-1. The certificate chains to a configured CA, through the configured and the supplied
-   intermediates, is valid now, and may be used for client authentication.
+1. The [certificate](#certificate) meets the requirements.
 2. The signature is valid for the signed text.
 3. `nbf` is not in the future and `exp` is not in the past. Both bounds are inclusive.
-4. The certificate's subject has a `UID`. This is the user ID; the first one counts.
-5. There is a `Host` without a `/`, and neither `Host` nor `Authorization` occurs in more than one
+4. There is a `Host` without a `/`, and neither `Host` nor `Authorization` occurs in more than one
    casing.
 
 ### Routes
