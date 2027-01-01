@@ -1,0 +1,23 @@
+[package]
+name = "aws-api-gateway-authorizer"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+
+[dependencies]
+# The defaults without "sso" and "credentials-process": Lambda supplies the credentials itself.
+aws-config = { version = "1", default-features = false, features = ["default-https-client", "rt-tokio"] }
+lambda_runtime = "0.14.2"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["raw_value"] }
+
+[[bin]]
+name = "bootstrap"
+path = "src/main.rs"
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
