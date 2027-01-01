@@ -5,8 +5,7 @@ certificate. The function verifies the signature and the certificate, looks up w
 requires in SSM Parameter Store, and allows or denies the request. Who owns which object is
 read from DynamoDB.
 
-The authorizer's TTL **must be 0**; see [Caching](#caching). Coming from an earlier version?
-See [Switching](#switching).
+The authorizer's TTL **must be 0**; see [Caching](#caching).
 
 ### Quick start
 
@@ -34,7 +33,7 @@ module "authorizer" {
 ```
 
 The function still needs permission to read your routes and ownerships, and API Gateway to
-invoke it; see [Use in API Gateway](#use-in-api-gateway) for a complete example.
+invoke it; see [Use in API Gateway](#use-in-api-gateway).
 
 ### Request
 
@@ -265,8 +264,7 @@ Set `authorizerResultTtlInSeconds` to `0`, and give the authorizer no identity s
 - A path parameter that makes the object longer than DynamoDB's key limit gives a 500.
 - With the required TTL of `0`, every request with a valid credential looks up its route in
   Parameter Store, whose throughput is limited per account and region. Above the limit, callers
-  get a 500, and other users of Parameter Store in the account are affected. Consider Parameter
-  Store's higher-throughput setting and throttling in API Gateway.
+  get a 500, and other users of Parameter Store in the account are affected.
 
 ### To be implemented
 
@@ -351,7 +349,7 @@ cargo test
 This repository is also a Terraform module. It creates the Lambda, a layer with the
 certificates, its log group and a role that may only write to that log group.
 
-These are up to the implementer, all shown in the example below:
+These are up to the implementer, all shown [below](#use-in-api-gateway):
 
 - the role needs the [permissions](#permissions);
 - API Gateway needs permission to invoke the function;
@@ -393,112 +391,39 @@ part of the repository.
 
 #### Use in API Gateway
 
-This example serves `GET /items/{id}` to the owner of the item, with a mock backend, and makes
-`example-user` the owner of item `1`. Put your CA certificate in `ca.pem`, and replace the
-region and account.
+The snippets use an existing REST API, `aws_api_gateway_rest_api.this`, and an existing table with
+ownerships. Replace the region, the account and the names.
 
-`main.tf`:
+The module, with the permissions it needs. Without routes that have an `oid`, leave out both
+`auth_ddb_*` options and the `dynamodb:Query` statement:
 
 ```hcl
-terraform {
-  required_providers {
-    archive = {
-      source = "hashicorp/archive"
-    }
-
-    aws = {
-      source = "hashicorp/aws"
-    }
-  }
-}
-
-provider "aws" {
-  region = local.region
-}
-
-locals {
-  region     = "eu-west-1"
-  account_id = "123456789012"
-}
-
 module "authorizer" {
   source = "../aws-api-gateway-authorizer"
 
   ca_certificates = file("${path.module}/ca.pem")
-  auth_ddb_table  = aws_dynamodb_table.ownerships.name
+  auth_ddb_table  = "ownerships"
   auth_ddb_index  = "objects"
 }
 
-resource "aws_dynamodb_table" "ownerships" {
-  name         = "ownerships"
-  billing_mode = "PAY_PER_REQUEST"
-  hash_key     = "id"
-
-  attribute {
-    name = "id"
-    type = "S"
-  }
-
-  attribute {
-    name = "objectIdentity"
-    type = "S"
-  }
-
-  attribute {
-    name = "securityIdentity"
-    type = "S"
-  }
-
-  global_secondary_index {
-    name            = "objects"
-    hash_key        = "objectIdentity"
-    range_key       = "securityIdentity"
-    projection_type = "KEYS_ONLY"
-  }
-}
-
-resource "aws_dynamodb_table_item" "example" {
-  table_name = aws_dynamodb_table.ownerships.name
-  hash_key   = aws_dynamodb_table.ownerships.hash_key
-
-  item = jsonencode({
-    id               = { S = "1" }
-    objectIdentity   = { S = "Item|1" }
-    securityIdentity = { S = "Account#example-user" }
-  })
-}
-
-resource "aws_ssm_parameter" "item" {
-  name  = "/api-gateway/${aws_api_gateway_rest_api.this.id}/routes/${uuidv5("url", "/items/{id}")}"
-  type  = "String"
-  value = jsonencode({ oid = "Item|{id}" })
-}
-
-resource "aws_iam_role_policy" "routes" {
-  name = "routes"
+resource "aws_iam_role_policy" "authorization" {
+  name = "authorization"
   role = module.authorizer.role_name
 
   policy = jsonencode({
     Version = "2012-10-17"
-    Statement = [{
-      Effect   = "Allow"
-      Action   = "ssm:GetParameter"
-      Resource = "arn:aws:ssm:${local.region}:${local.account_id}:parameter/api-gateway/${aws_api_gateway_rest_api.this.id}/routes/*"
-    }]
-  })
-}
-
-resource "aws_iam_role_policy" "ownerships" {
-  name = "ownerships"
-  role = module.authorizer.role_name
-
-  policy = jsonencode({
-    Version = "2012-10-17"
-    Statement = [{
-      Effect   = "Allow"
-      Action   = "dynamodb:Query"
-      Resource = "${aws_dynamodb_table.ownerships.arn}/index/objects"
-    }]
+    Statement = [
+      {
+        Effect   = "Allow"
+        Action   = "ssm:GetParameter"
+        Resource = "arn:aws:ssm:eu-west-1:123456789012:parameter/api-gateway/${aws_api_gateway_rest_api.this.id}/routes/*"
+      },
+      {
+        Effect   = "Allow"
+        Action   = "dynamodb:Query"
+        Resource = "arn:aws:dynamodb:eu-west-1:123456789012:table/ownerships/index/objects"
+      },
+    ]
   })
 }
 
@@ -509,45 +434,12 @@ resource "aws_lambda_permission" "api_gateway" {
   principal     = "apigateway.amazonaws.com"
   source_arn    = "${aws_api_gateway_rest_api.this.execution_arn}/authorizers/*"
 }
-
-resource "aws_api_gateway_rest_api" "this" {
-  name = "example"
-
-  body = templatefile("${path.module}/openapi.yaml", {
-    authorizer_invoke_arn = module.authorizer.invoke_arn
-  })
-}
-
-resource "aws_api_gateway_deployment" "this" {
-  rest_api_id = aws_api_gateway_rest_api.this.id
-
-  triggers = {
-    body = sha1(aws_api_gateway_rest_api.this.body)
-  }
-
-  lifecycle {
-    create_before_destroy = true
-  }
-}
-
-resource "aws_api_gateway_stage" "this" {
-  rest_api_id   = aws_api_gateway_rest_api.this.id
-  deployment_id = aws_api_gateway_deployment.this.id
-  stage_name    = "live"
-}
-
-output "url" {
-  value = "${aws_api_gateway_stage.this.invoke_url}/items/1"
-}
 ```
 
-`openapi.yaml`:
+The authorizer in the OpenAPI document of the API, where `authorizer_invoke_arn` is
+`module.authorizer.invoke_arn`, passed with `templatefile`:
 
 ```yaml
-openapi: "3.0.1"
-info:
-  title: example
-  version: "1.0"
 components:
   securitySchemes:
     authorizer:
@@ -561,79 +453,13 @@ components:
         type: request
         authorizerUri: "${authorizer_invoke_arn}"
         authorizerResultTtlInSeconds: 0
-paths:
-  /items/{id}:
-    get:
-      security:
-        - authorizer: []
-      parameters:
-        - name: id
-          in: path
-          required: true
-          schema:
-            type: string
-      responses:
-        "200":
-          description: The user who asked
-      x-amazon-apigateway-integration:
-        type: mock
-        requestTemplates:
-          application/json: '{ "statusCode": 200 }'
-        responses:
-          default:
-            statusCode: "200"
-            responseTemplates:
-              application/json: |
-                { "user": "$util.escapeJavaScript($context.authorizer.identityId).replaceAll("\\'", "'")" }
 ```
 
-### Switching
+And on every operation:
 
-The signed request format and the routes are the same, except for what is listed here:
+```yaml
+security:
+  - authorizer: []
+```
 
-| Earlier version | Now |
-|---|---|
-| `auth_only` opens a route to every valid user | Dropped; a route that still has it gives a 500 |
-| Unknown options in a route are ignored | They give a 500 |
-| `scopes` is an array | It can also be an [object per method](#scopes-per-method) |
-| `scopes` are ignored | Every scope listed is required; any other than `ROLE_AUTHENTICATED` denies |
-| The policy covers all methods of the path | The policy covers the method ARN of the request |
-| Signatures with a P-521 or P-256 key | P-384 as well |
-| Some bad credentials crash the function | Always a 401 |
-| An SSM failure or an unreadable route looks like an unknown route | Logged, and a 500 |
-| A blank `UID` in the certificate is accepted | A 401 |
-| A request without a `Host` header is accepted | A 401 |
-| `Authorization` or `Host` in several casings is accepted, and so is a `/` in `Host` | A 401 |
-| An unclosed placeholder in an `oid`, such as `Item\|{id`, is filled in | It stays as it is, so nobody owns the object and the route denies |
-| A DynamoDB failure crashes the function | Logged, and a 500 |
-| The names of the table, the index and the keys are fixed | They come from the `auth_ddb_*` module options |
-| The `auth_ddb_*` stage variables must be set | Stage variables are not used |
-| Any `alg` is accepted | An `alg` with an underscore gives a 401 |
-| An unusable certificate, or another block such as a key or CRL, in a certificate file is skipped | The function stops at startup |
-| A route with a `permission` but no `oid` is open to every valid user | It denies, unless the permission is `0` |
-
-Check these first:
-
-1. **Routes with `auth_only`.** Change them while the earlier version still runs; it treats the
-   new definition the same. `{"auth_only": true}` becomes `{}`. Remove an `oid`, `permission` or
-   `scopes` next to it too: the earlier version skipped them, and now they would be checked. When
-   `auth_only` is `false` or `null`, remove only that.
-2. **Routes with other options.** Any option other than `scopes`, `oid` and `permission` gives a
-   500. Removing it keeps today's access. Correcting a misspelled name, such as `scope`, changes
-   access, because the requirement then counts.
-3. **Routes that list a scope other than `ROLE_AUTHENTICATED`.** They deny everyone.
-   Removing the scope keeps today's access.
-4. **Routes with a `permission` but no `oid`.** They deny, unless the permission is `0`.
-5. **The `auth_ddb_*` options.** Set `auth_ddb_table` and `auth_ddb_index`, and the key options
-   when your keys differ from the defaults. Without a table and index, a route that needs an
-   ownership check gives a 500.
-6. **Stage variables.** The `auth_ddb_*` ones are no longer used; set the options instead.
-7. **The `alg` your clients send.** With an underscore it gives a 401.
-8. **Your certificate files.** An unusable certificate or another block, such as a key or CRL,
-   stops the function at startup.
-
-Use `scopes` per method only after switching: the earlier version cannot read such a route, and
-denies it.
-
-`JWKS_STRING`, `VALID_ISSUERS`, `ENV_NAME` and `OMIT_EXP_CHECK` are no longer needed, and are
-ignored when set.
+What each route requires is set in [Parameter Store](#routes).

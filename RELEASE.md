@@ -77,11 +77,10 @@ resource "aws_lambda_permission" "api_gateway" {
 ```
 
 Use `module.authorizer.invoke_arn` as the `authorizerUri` of an authorizer of type `request`,
-with a TTL of `0` and without an identity source. The request, the routes and a complete API
-Gateway example are described in the README of the repository.
+with a TTL of `0` and without an identity source. The request, the routes and the definition of
+the authorizer in OpenAPI are described in the README of the repository.
 
-Before you use it, read Security in that README: it lists what you have to secure yourself. Coming
-from an earlier version of the authorizer? Read Switching there first.
+Before you use it, read Security in that README: it lists what you have to secure yourself.
 
 ### Upgrade
 
