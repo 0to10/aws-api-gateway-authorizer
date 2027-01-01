@@ -107,19 +107,34 @@ async fn authorize<R: RouteStore, O: OwnershipStore>(
     now: Duration,
 ) -> Result<(User, Decision), AuthorizerError> {
     let credential: Credential = Credential::from_event(event)?;
-    let host: &str = event
-        .header("host")
-        .filter(|host: &&str| -> bool { !host.is_empty() })
-        .ok_or_else(|| -> AuthorizerError {
-            AuthorizerError::Unauthorized("there is no host".to_owned())
-        })?;
-    let signed_text: String =
-        credential.signed_text(&event.request_context.http_method, host, &event.path);
+    let signed_text: String = credential.signed_text(
+        &event.request_context.http_method,
+        host(event)?,
+        &event.path,
+    );
 
     let user: User = verifier.verify(&credential, &signed_text, now)?;
     let decision: Decision = decide(routes, ownerships, event, &user).await?;
 
     Ok((user, decision))
+}
+
+/// A host with a `/` could hold part of a signed path, so that one signature covers another path.
+fn host(event: &Event) -> Result<&str, AuthorizerError> {
+    let host: &str = event
+        .header("host")?
+        .filter(|host: &&str| -> bool { !host.is_empty() })
+        .ok_or_else(|| -> AuthorizerError {
+            AuthorizerError::Unauthorized("there is no host".to_owned())
+        })?;
+
+    if host.contains('/') {
+        return Err(AuthorizerError::Unauthorized(
+            "the host contains a slash".to_owned(),
+        ));
+    }
+
+    Ok(host)
 }
 
 fn since_epoch(time: SystemTime) -> Result<Duration, AuthorizerError> {
@@ -274,6 +289,54 @@ mod tests {
             event["headers"] = headers;
 
             assert_unauthorized(event, "there is no host").await;
+        }
+    }
+
+    #[tokio::test]
+    async fn rejects_a_repeated_authorization_or_host() {
+        for (name, value, expected) in [
+            (
+                "Authorization",
+                CREDENTIAL,
+                "the header authorization occurs more than once",
+            ),
+            (
+                "AUTHORIZATION",
+                "",
+                "the header authorization occurs more than once",
+            ),
+            (
+                "Host",
+                "api.example.com",
+                "the header host occurs more than once",
+            ),
+            ("HOST", "", "the header host occurs more than once"),
+        ] {
+            let mut event: Value = signed_request();
+            event["headers"][name] = json!(value);
+
+            assert_unauthorized(event, expected).await;
+        }
+    }
+
+    #[tokio::test]
+    async fn allows_other_repeated_headers() {
+        let mut event: Value = signed_request();
+        event["headers"]["X-Example"] = json!("a");
+        event["headers"]["x-example"] = json!("b");
+
+        let (_, decision): (User, Decision) = run(&Routes::new("{}"), event).await.unwrap();
+
+        assert_eq!(decision, Decision::Allow);
+    }
+
+    #[tokio::test]
+    async fn rejects_a_host_with_a_slash() {
+        for host in ["api.example.com/", "api.example.com_/items", "/"] {
+            let mut event: Value = signed_request();
+            event["headers"]["host"] = json!(host);
+
+            assert_unauthorized(event, "the host contains a slash").await;
         }
     }
 

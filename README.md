@@ -64,10 +64,13 @@ The signed text is:
 
 - `alg` and `typ` are written as they are in the header.
 - `https` is fixed.
-- `host` is the value of the `Host` header.
+- `host` is the value of the `Host` header. It may not contain a `/`.
 - `path` is the `path` of the API Gateway event. It has no query string, and on the default
-  `execute-api` domain no stage name. The signed path for a custom domain with a base path has
-  not been verified; test it before relying on it.
+  `execute-api` domain no stage name. For a custom domain with a base path, neither the signed
+  path nor the [route name](#routes) of `/{proxy+}`, which depends on it, has been verified; test
+  them before relying on them.
+
+`Authorization` and `Host` may not occur in more than one casing, such as `Host` and `host`.
 
 The key in the certificate decides the algorithm; `alg` does not select one. These are supported:
 
@@ -266,7 +269,9 @@ Set `authorizerResultTtlInSeconds` to `0`, and give the authorizer no identity s
 
 ### Known limitations
 
-- The query string and the body are not signed.
+- The stage, the query string, the body and the headers other than `Host` are not signed.
+- A credential for one stage works on every stage with the same host, and the stages of an API
+  share their routes.
 - A credential can be reused for the same method and path until `exp`, and there is no upper
   limit on `exp`.
 - There is no revocation: a certificate works until it expires.
@@ -301,7 +306,8 @@ latter grants access.
 
 **Separate placeholders.** The values of path parameters come from the caller, so with several
 placeholders in an `oid`, different paths can name the same object. Use one placeholder per
-`oid`, or a separator that the backend does not allow in its identifiers.
+`oid`, or a separator that the backend does not allow in its identifiers. With one placeholder,
+the backend must check the path parameters that are left out.
 
 **Choose the CA with care.** Every client certificate it signs for is a user, named by its
 `UID`. A certificate without any extended key usage is accepted; one that is only for servers is
@@ -559,7 +565,7 @@ components:
   securitySchemes:
     authorizer:
       type: apiKey
-      # The authorizer reads the header or the query itself. A real header name here would
+      # The authorizer reads the header or the query itself. A real header name here could
       # become the identity source in API Gateway.
       name: Unused
       in: header
@@ -596,7 +602,7 @@ paths:
 
 ### Switching
 
-The signed request format is the same. These change:
+The signed request format and the routes are the same, except for what is listed here:
 
 | Earlier version | Now |
 |---|---|
@@ -608,6 +614,10 @@ The signed request format is the same. These change:
 | Signatures with a P-521 or P-256 key | P-384 as well |
 | Some bad credentials crash the function | Always a 401 |
 | An SSM failure or an unreadable route looks like an unknown route | Logged, and a 500 |
+| A blank `UID` in the certificate is accepted | A 401 |
+| A request without a `Host` header is accepted | A 401 |
+| `Authorization` or `Host` in several casings is accepted, and so is a `/` in `Host` | A 401 |
+| An unclosed placeholder in an `oid`, such as `Item\|{id`, is filled in | It stays as it is, so nobody owns the object and the route denies |
 | A DynamoDB failure crashes the function | Logged, and a 500 |
 | The names of the table, the index and the keys are fixed | They come from the `auth_ddb_*` module options |
 | The `auth_ddb_*` stage variables must be set | Stage variables are not used |

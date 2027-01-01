@@ -44,11 +44,22 @@ impl Event {
     }
 
     /// Header names are case-insensitive, and API Gateway passes them on as the client sent them.
-    pub fn header(&self, name: &str) -> Option<&str> {
-        self.headers
+    /// One that occurs in several casings is refused, because the backend could read another one.
+    pub fn header(&self, name: &str) -> Result<Option<&str>, AuthorizerError> {
+        let mut values = self
+            .headers
             .iter()
-            .find(|(key, _): &(&String, &String)| -> bool { key.eq_ignore_ascii_case(name) })
-            .map(|(_, value): (&String, &String)| -> &str { value })
+            .filter(|(key, _): &(&String, &String)| -> bool { key.eq_ignore_ascii_case(name) })
+            .map(|(_, value): (&String, &String)| -> &str { value });
+        let first: Option<&str> = values.next();
+
+        if values.next().is_some() {
+            return Err(AuthorizerError::Unauthorized(format!(
+                "the header {name} occurs more than once"
+            )));
+        }
+
+        Ok(first)
     }
 
     pub fn region(&self) -> Result<&str, AuthorizerError> {
@@ -137,8 +148,22 @@ mod tests {
     fn finds_a_header_in_any_case() {
         let event: Event = parse(EVENT).unwrap();
 
-        assert_eq!(event.header("authorization"), Some("example"));
-        assert_eq!(event.header("x-missing"), None);
+        assert_eq!(event.header("authorization").unwrap(), Some("example"));
+        assert_eq!(event.header("x-missing").unwrap(), None);
+    }
+
+    #[test]
+    fn refuses_a_header_in_two_casings() {
+        let mut event: Event = parse(EVENT).unwrap();
+        event
+            .headers
+            .insert("Authorization".to_owned(), "example".to_owned());
+
+        assert!(matches!(
+            event.header("authorization"),
+            Err(AuthorizerError::Unauthorized(_))
+        ));
+        assert_eq!(event.header("x-missing").unwrap(), None);
     }
 
     #[test]

@@ -26,7 +26,7 @@ pub struct Credential {
 impl Credential {
     /// A present `Authorization` header is final: a bad one never falls back to the query.
     pub fn from_event(event: &Event) -> Result<Self, AuthorizerError> {
-        match event.header("authorization") {
+        match event.header("authorization")? {
             Some(value) => Self::from_header(value),
             None => Self::from_query(event),
         }

@@ -80,6 +80,9 @@ Use `module.authorizer.invoke_arn` as the `authorizerUri` of an authorizer of ty
 with a TTL of `0` and without an identity source. The request, the routes and a complete API
 Gateway example are described in the README of the repository.
 
+Before you use it, read Security in that README: it lists what you have to secure yourself. Coming
+from an earlier version of the authorizer? Read Switching there first.
+
 ### Upgrade
 
 Change the version in the `source` URL, where it appears twice, and run `terraform init` again.
