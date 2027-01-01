@@ -17,7 +17,8 @@ pub enum Decision {
     Deny(String),
 }
 
-/// Denies unless the route says otherwise. Every scope of a route is required.
+/// An unknown route is denied, but a route without requirements is open to every valid user.
+/// Every scope of a route is required.
 pub async fn decide<R: RouteStore, O: OwnershipStore>(
     routes: &R,
     ownerships: &O,

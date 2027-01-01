@@ -387,7 +387,8 @@ mod tests {
     #[test]
     fn rejects_a_signature_of_another_user_on_the_same_curve() {
         let other: Credential = credential(OTHER_USER_P256);
-        let other_user: User = verify(&other).unwrap_or_else(|e| panic!("{}", e.reason()));
+        let other_user: User =
+            verify(&other).unwrap_or_else(|e: AuthorizerError| panic!("{}", e.reason()));
         assert_eq!(other_user.id, "other-example-user");
 
         let mut mixed: Credential = credential(P256);
