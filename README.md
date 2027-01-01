@@ -9,31 +9,24 @@ The authorizer's TTL **must be 0**; see [Security](#security).
 
 ### Quick start
 
-To use a published release, which contains the binaries, see [RELEASE.md](RELEASE.md).
-
-To use a clone of this repository, compile the binary after installing the
-[build dependencies](#build):
-
-```shell
-git clone https://git.example.com/aws-api-gateway-authorizer.git
-cd aws-api-gateway-authorizer
-
-./build.sh x86_64
-```
-
-Then add the module to your Terraform project, with the relative path to your clone and the CA
-your client certificates are signed by:
+Add the module to your Terraform project, with the CA your client certificates are signed by.
+Replace `<version>`, which appears twice, with the version to use:
 
 ```hcl
 module "authorizer" {
-  source = "../aws-api-gateway-authorizer"
+  source = "https://cdn.0to10.nl/downloads/aws-api-gateway-authorizer/<version>/aws-api-gateway-authorizer-<version>.zip"
 
   ca_certificates = file("${path.module}/ca.pem")
 }
 ```
 
+A release contains the binaries for both architectures; see [RELEASE.md](RELEASE.md).
+
 The function still needs permission to read your routes and ownerships, and API Gateway to
 invoke it; see [Use in API Gateway](#use-in-api-gateway).
+
+To use a clone of this repository instead, [build](#build) the binary and set `source` to the
+relative path to your clone, such as `../aws-api-gateway-authorizer`.
 
 ### Request
 
@@ -297,9 +290,9 @@ These are up to the implementer, all shown [below](#use-in-api-gateway):
 - API Gateway needs permission to invoke the function;
 - the authorizer itself, of type `request`, with a TTL of `0`.
 
-[Build](#build) the binary first. The module zips it while planning, so run plan and apply in
-the same working directory. With a Git URL as `source`, set `binary_path`: the binary is not
-part of the repository.
+A release contains the binaries; in a clone, [build](#build) the binary first. The module zips it
+while planning, so run plan and apply in the same working directory. With a Git URL as `source`,
+set `binary_path`: the binary is not part of the repository.
 
 #### Module options
 
@@ -341,7 +334,7 @@ The module, with the permissions it needs. Without routes that have an `oid`, le
 
 ```hcl
 module "authorizer" {
-  source = "../aws-api-gateway-authorizer"
+  source = "https://cdn.0to10.nl/downloads/aws-api-gateway-authorizer/<version>/aws-api-gateway-authorizer-<version>.zip"
 
   ca_certificates = file("${path.module}/ca.pem")
   auth_ddb_table  = "ownerships"
