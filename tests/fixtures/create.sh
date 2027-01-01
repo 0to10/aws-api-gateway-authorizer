@@ -1,7 +1,16 @@
 #!/usr/bin/env bash
 # Makes the certificates and credentials next to this script, with OpenSSL 3. They are committed,
 # so this only has to run again to change them. The keys are never kept.
+#
+# Run it before January 2030: the credentials have fixed times in that month, and the certificates
+# have to be valid by then. The expired one lasts a day, so it has to be over by then.
 set -euo pipefail
+
+version="$(openssl version)"
+if [[ "$version" != "OpenSSL 3."* ]]; then
+  echo "create.sh needs OpenSSL 3, but openssl is: $version" >&2
+  exit 1
+fi
 
 cd "$(dirname "$0")"
 
@@ -12,6 +21,9 @@ ca_extensions='basicConstraints=critical,CA:TRUE
 keyUsage=critical,keyCertSign,cRLSign'
 client_extensions='basicConstraints=critical,CA:FALSE
 keyUsage=critical,digitalSignature
+extendedKeyUsage=clientAuth'
+client_ca_extensions='basicConstraints=critical,CA:TRUE
+keyUsage=critical,digitalSignature,keyCertSign
 extendedKeyUsage=clientAuth'
 server_extensions='basicConstraints=critical,CA:FALSE
 keyUsage=critical,digitalSignature
@@ -64,9 +76,17 @@ user='/CN=Example User/UID=example-user'
 certificate ca P-521 ca 36500 "$ca_extensions" '/CN=Example CA'
 certificate other-ca P-521 other-ca 36500 "$ca_extensions" '/CN=Other Example CA'
 certificate intermediate P-521 ca 36500 "$ca_extensions" '/CN=Example Intermediate CA'
+# Version 1, which cannot be an intermediate. Only a recent OpenSSL 3 has this option, and the empty
+# configuration keeps out the default extensions, which would make it version 3.
+openssl req -x509v1 -config <(printf '[req]\ndistinguished_name=dn\n[dn]\n') \
+  -key "$keys/intermediate.key" -subj '/CN=Example Intermediate CA' -days 36500 \
+  -sha512 -out intermediate-v1.crt
 
 certificate user-p521 P-521 intermediate 36500 "$client_extensions" "$user"
 certificate user-p256 P-256 intermediate 36500 "$client_extensions" "$user"
+certificate other-user-p256 P-256 intermediate 36500 "$client_extensions" \
+  '/CN=Other Example User/UID=other-example-user'
+certificate user-is-ca P-256 intermediate 36500 "$client_ca_extensions" "$user"
 certificate user-expired P-256 intermediate 1 "$client_extensions" "$user"
 certificate user-server-only P-256 intermediate 36500 "$server_extensions" "$user"
 certificate user-other-ca P-256 other-ca 36500 "$client_extensions" "$user"
@@ -76,8 +96,8 @@ certificate user-empty-uid P-256 intermediate 36500 "$client_extensions" '/CN=Ex
 certificate user-blank-first-uid P-256 intermediate 36500 "$client_extensions" \
   '/CN=Example User/UID= /UID=example-user'
 
-for name in user-p521 user-p256 user-expired user-server-only user-other-ca user-no-uid \
-  user-empty-uid user-blank-first-uid; do
+for name in user-p521 user-p256 other-user-p256 user-is-ca user-expired user-server-only \
+  user-other-ca user-no-uid user-empty-uid user-blank-first-uid; do
   credential "$name" "$name"
 done
 

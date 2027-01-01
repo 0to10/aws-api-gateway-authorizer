@@ -34,14 +34,20 @@ impl CertificateVerifier {
 
         let authorities: Vec<TrustAnchor<'static>> = authorities
             .iter()
-            .map(|authority: &CertificateDer<'static>| {
+            .enumerate()
+            .map(|(index, authority): (usize, &CertificateDer<'static>)| {
                 anchor_from_trusted_cert(authority)
                     .map(|anchor: TrustAnchor<'_>| anchor.to_owned())
-                    .map_err(|e: webpki::Error| {
-                        format!("a CA certificate cannot be used: {}", error_name(&e))
-                    })
+                    .map_err(|e: webpki::Error| unusable("CA", index, &e))
             })
             .collect::<Result<_, _>>()?;
+
+        // Building a chain skips an unusable intermediate, which would reject every user instead.
+        // Read as an end entity, because reading it as an authority would also accept version 1.
+        for (index, intermediate) in intermediates.iter().enumerate() {
+            EndEntityCert::try_from(intermediate)
+                .map_err(|e: webpki::Error| unusable("intermediate", index, &e))?;
+        }
 
         Ok(Self {
             authorities,
@@ -162,6 +168,14 @@ fn user_id(der: &CertificateDer<'_>) -> Result<String, AuthorizerError> {
         .ok_or_else(|| unauthorized("the certificate has no user ID"))
 }
 
+fn unusable(kind: &str, index: usize, error: &webpki::Error) -> String {
+    format!(
+        "{kind} certificate {} cannot be used: {}",
+        index + 1,
+        error_name(error)
+    )
+}
+
 /// Without the details that some errors carry, which come from the certificate.
 fn error_name(error: &webpki::Error) -> String {
     format!("{error:?}")
@@ -189,11 +203,14 @@ mod tests {
 
     const CA: &[u8] = include_bytes!("../tests/fixtures/ca.crt");
     const INTERMEDIATE: &[u8] = include_bytes!("../tests/fixtures/intermediate.crt");
+    const INTERMEDIATE_V1: &[u8] = include_bytes!("../tests/fixtures/intermediate-v1.crt");
 
     const P521: &str = include_str!("../tests/fixtures/user-p521.txt");
     const P521_WITH_INTERMEDIATE: &str =
         include_str!("../tests/fixtures/user-p521-with-intermediate.txt");
     const P256: &str = include_str!("../tests/fixtures/user-p256.txt");
+    const OTHER_USER_P256: &str = include_str!("../tests/fixtures/other-user-p256.txt");
+    const USER_IS_CA: &str = include_str!("../tests/fixtures/user-is-ca.txt");
     const EXPIRED: &str = include_str!("../tests/fixtures/user-expired.txt");
     const SERVER_ONLY: &str = include_str!("../tests/fixtures/user-server-only.txt");
     const OTHER_CA: &str = include_str!("../tests/fixtures/user-other-ca.txt");
@@ -325,6 +342,14 @@ mod tests {
     }
 
     #[test]
+    fn rejects_an_authority_used_as_a_user() {
+        assert_unauthorized(
+            verify(&credential(USER_IS_CA)),
+            "the certificate is not trusted: CaUsedAsEndEntity",
+        );
+    }
+
+    #[test]
     fn rejects_another_method_host_or_path() {
         for signed_text in [
             "ES512_ID_1893456000_1893456000_1893456300_POST_https_api.example.com_/items/1",
@@ -358,6 +383,19 @@ mod tests {
         assert_unauthorized(verify(&mixed), "the signature is not valid");
     }
 
+    /// The same curve and text, so only the key differs.
+    #[test]
+    fn rejects_a_signature_of_another_user_on_the_same_curve() {
+        let other: Credential = credential(OTHER_USER_P256);
+        let other_user: User = verify(&other).unwrap_or_else(|e| panic!("{}", e.reason()));
+        assert_eq!(other_user.id, "other-example-user");
+
+        let mut mixed: Credential = credential(P256);
+        mixed.signature = other.signature;
+
+        assert_unauthorized(verify(&mixed), "the signature is not valid");
+    }
+
     #[test]
     fn rejects_a_missing_or_empty_uid() {
         for value in [NO_UID, EMPTY_UID, BLANK_FIRST_UID] {
@@ -376,13 +414,52 @@ mod tests {
         );
     }
 
+    fn start_error(
+        authorities: &[CertificateDer<'static>],
+        intermediates: Vec<CertificateDer<'static>>,
+    ) -> String {
+        CertificateVerifier::new(authorities, intermediates)
+            .err()
+            .expect("it started")
+    }
+
+    fn no_certificate() -> CertificateDer<'static> {
+        CertificateDer::from(b"no certificate".to_vec())
+    }
+
     #[test]
     fn refuses_to_start_without_authorities() {
-        for authorities in [
-            Vec::new(),
-            vec![CertificateDer::from(b"no certificate".to_vec())],
+        assert_eq!(start_error(&[], Vec::new()), "there is no CA certificate");
+    }
+
+    #[test]
+    fn refuses_to_start_with_an_unusable_authority() {
+        assert_eq!(
+            start_error(&[certificate(CA), no_certificate()], Vec::new()),
+            "CA certificate 2 cannot be used: TrailingData"
+        );
+    }
+
+    /// Version 1 is fine for an authority, but not for an intermediate.
+    #[test]
+    fn refuses_to_start_with_an_unusable_intermediate() {
+        for (unusable, expected) in [
+            (
+                no_certificate(),
+                "intermediate certificate 2 cannot be used: TrailingData",
+            ),
+            (
+                certificate(INTERMEDIATE_V1),
+                "intermediate certificate 2 cannot be used: UnsupportedCertVersion",
+            ),
         ] {
-            assert!(CertificateVerifier::new(&authorities, Vec::new()).is_err());
+            assert_eq!(
+                start_error(
+                    &[certificate(CA)],
+                    vec![certificate(INTERMEDIATE), unusable]
+                ),
+                expected
+            );
         }
     }
 }
