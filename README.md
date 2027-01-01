@@ -5,7 +5,7 @@ certificate. The function verifies the signature and the certificate, looks up w
 requires in SSM Parameter Store, and allows or denies the request. Who owns which object is
 read from DynamoDB.
 
-The authorizer's TTL **must be 0**; see [Caching](#caching).
+The authorizer's TTL **must be 0**; see [Security](#security).
 
 ### Quick start
 
@@ -184,7 +184,7 @@ method, use an object. Here every valid user may read, and anything else needs `
 - A method without an entry is denied when there is no `ANY`, so `{}` as `scopes` denies every
   method.
 
-Nobody has `ROLE_ADMIN` yet; see [To be implemented](#to-be-implemented).
+Nobody has `ROLE_ADMIN` yet, so it denies everyone.
 
 #### Ownership
 
@@ -242,64 +242,6 @@ with `request_id=`. Credentials, signatures, certificates and whole events are n
 | 401 | The credential is missing or not valid |
 | 403 | The request is denied: no route, no scopes for the method, a scope, a permission or no ownership |
 | 500 | The route or the ownership could not be read, the route definition is not valid, a route needs an ownership check without a table, or the function cannot start or may not be invoked |
-
-### Caching
-
-Set `authorizerResultTtlInSeconds` to `0`, and give the authorizer no identity source.
-
-- The policy covers one request. With caching, a reused credential is denied on every other
-  route, and works on its own route after it has expired.
-- With the `Authorization` header as identity source, API Gateway answers requests that use the
-  [query parameters](#query-parameters) with a 401 itself. Define the authorizer in OpenAPI, as
-  in the [example](#use-in-api-gateway): the Terraform resource may fill in that header.
-
-### Known limitations
-
-- The stage, the query string, the body and the headers other than `Host` are not signed.
-- A credential for one stage works on every stage with the same host, and the stages of an API
-  share their routes.
-- A credential can be reused for the same method and path until `exp`, and there is no upper
-  limit on `exp`.
-- There is no revocation: a certificate works until it expires.
-- A path parameter that makes the object longer than DynamoDB's key limit gives a 500.
-- With the required TTL of `0`, every request with a valid credential looks up its route in
-  Parameter Store, whose throughput is limited per account and region. Above the limit, callers
-  get a 500, and other users of Parameter Store in the account are affected.
-
-### To be implemented
-
-- **Ownership per method.** `oid` applies to every method, so "everyone may read, only the owner
-  may change" is not possible yet.
-- **A source for the scopes of a user.** Until there is one, any scope other than
-  `ROLE_AUTHENTICATED`, such as `ROLE_ADMIN`, denies everyone.
-
-### Security
-
-The function trusts its CA certificates and route definitions. The following is up to the
-implementer.
-
-**Secure every operation.** Every operation in the OpenAPI document needs its own `security`
-entry. Without it, API Gateway never calls the authorizer and the operation is open to everyone.
-
-**Check the method in the backend.** Scopes can differ per method, but `oid` and `permission`
-apply to all of them. An owner who may read may also change or delete, unless the scopes or the
-backend prevent that.
-
-**Limit who can change access.** A route without requirements (`{}`) is open to every valid user.
-Limit who may write the parameters, and who may write to the ownership table: whoever can do the
-latter grants access.
-
-**Separate placeholders.** The values of path parameters come from the caller, so with several
-placeholders in an `oid`, different paths can name the same object. Use one placeholder per
-`oid`, or a separator that the backend does not allow in its identifiers. With one placeholder,
-the backend must check the path parameters that are left out.
-
-**Choose the CA with care.** Every client certificate it signs for is a user, named by its
-`UID`. A certificate without any extended key usage is accepted; one that is only for servers is
-not. An expired CA certificate stays trusted until it is removed.
-
-**Only pass certificates.** Certificate files may hold only `CERTIFICATE` blocks: no keys or
-CRLs. Text around them is fine.
 
 ### Permissions
 
@@ -463,3 +405,46 @@ security:
 ```
 
 What each route requires is set in [Parameter Store](#routes).
+
+### Security
+
+The function trusts its CA certificates and route definitions. The following is up to the
+implementer.
+
+**Turn off caching.** The TTL, `authorizerResultTtlInSeconds`, must be set to `0`.
+
+**Secure every operation.** Every operation in the OpenAPI document needs its own `security`
+entry. Without it, API Gateway never calls the authorizer and the operation is open to everyone.
+
+**Check the method in the backend.** Scopes can differ per method, but `oid` and `permission`
+apply to all of them. An owner who may read may also change or delete, unless the scopes or the
+backend prevent that.
+
+**Limit who can change access.** A route without requirements (`{}`) is open to every valid user.
+Limit who may write the parameters, and who may write to the ownership table: whoever can do the
+latter grants access.
+
+**Separate placeholders.** The values of path parameters come from the caller, so with several
+placeholders in an `oid`, different paths can name the same object. Use one placeholder per
+`oid`, or a separator that the backend does not allow in its identifiers. With one placeholder,
+the backend must check the path parameters that are left out.
+
+**Choose the CA with care.** Every client certificate it signs for is a user, named by its
+`UID`. A certificate without any extended key usage is accepted; one that is only for servers is
+not. An expired CA certificate stays trusted until it is removed.
+
+**Only pass certificates.** Certificate files may hold only `CERTIFICATE` blocks: no keys or
+CRLs. Text around them is fine.
+
+### Known limitations
+
+- The stage, the query string, the body and the headers other than `Host` are not signed.
+- A credential for one stage works on every stage with the same host, and the stages of an API
+  share their routes.
+- A credential can be reused for the same method and path until `exp`, and there is no upper
+  limit on `exp`.
+- There is no revocation: a certificate works until it expires.
+- A path parameter that makes the object longer than DynamoDB's key limit gives a 500.
+- With the required TTL of `0`, every request with a valid credential looks up its route in
+  Parameter Store, whose throughput is limited per account and region. Above the limit, callers
+  get a 500, and other users of Parameter Store in the account are affected.
