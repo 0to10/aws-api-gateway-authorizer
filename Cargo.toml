@@ -9,8 +9,12 @@ license = "MIT"
 aws-config = { version = "1", default-features = false, features = ["default-https-client", "rt-tokio"] }
 base64 = { version = "0.22", default-features = false, features = ["alloc"] }
 lambda_runtime = "0.14.2"
+rustls-pki-types = { version = "1", features = ["std"] }
+# aws-lc-rs rather than ring, which lacks P-521.
+rustls-webpki = { version = "0.103", default-features = false, features = ["aws-lc-rs", "std"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["raw_value"] }
+x509-parser = "0.18"
 
 [[bin]]
 name = "bootstrap"
